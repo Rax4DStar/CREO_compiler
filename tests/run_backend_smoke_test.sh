@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# -ne 6 ]]; then
-    echo "Usage: $0 <compiler> <source.si> <work-dir> <nasm> <ld> <expected-exit>" >&2
+    echo "Usage: $0 <compiler> <source.creo> <work-dir> <nasm> <ld> <expected-exit>" >&2
     exit 2
 fi
 
@@ -24,9 +24,6 @@ executable_file="$work_dir/program"
 "$nasm_executable" -f elf64 "$assembly_file" -o "$object_file"
 "$linker_executable" "$object_file" -o "$executable_file"
 
-# The test program intentionally returns 42, which is a non-zero
-# process status. Temporarily disable immediate-exit behaviour so
-# we can inspect it rather than treating it as a shell failure.
 set +e
 "$executable_file"
 actual_exit=$?

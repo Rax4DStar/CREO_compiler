@@ -161,7 +161,7 @@ void AssemblyGenerator::emitProgram(
     output << "section .text\n\n";
 
     output << "_start:\n";
-    output << "    call si_main\n";
+    output << "    call " << functionLabel("main") << '\n';
     output << "    mov edi, eax\n";
     output << "    mov eax, 60\n";
     output << "    syscall\n\n";
@@ -180,6 +180,35 @@ std::string AssemblyGenerator::blockLabel(
     const std::string& blockName
 ) {
     return ".L_" + functionName + "_" + blockName;
+}
+void AssemblyGenerator::emitFunction(
+    const IRFunction& function,
+    std::ostream& output
+) {
+    allocateStackSlots(function);
+
+    output << functionLabel(function.name) << ":\n";
+    output << "    push rbp\n";
+    output << "    mov rbp, rsp\n";
+
+    const int frameSize = stackSize();
+    if (frameSize > 0) {
+        output << "    sub rsp, " << frameSize << '\n';
+    }
+
+    output << '\n';
+    for (const IRBlock& block : function.blocks) {
+        output << blockLabel(function.name, block.name) << ":\n";
+        for (const IRInstruction& instruction : block.instructions) {
+            emitInstruction(instruction, output);
+        }
+        output << '\n';
+    }
+
+    output << _context.returnLabel << ":\n";
+    output << "    mov rsp, rbp\n";
+    output << "    pop rbp\n";
+    output << "    ret\n\n";
 }
 void AssemblyGenerator::allocateStackSlots(
     const IRFunction& function

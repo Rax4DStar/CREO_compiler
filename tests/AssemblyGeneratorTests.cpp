@@ -79,8 +79,12 @@ void testEntryPointAndReturn() {
         generateAssembly(program);
 
     requireContains(assembly, "global _start");
-    requireContains(assembly, "call si_main");
-    requireContains(assembly, "si_main:");
+    requireContains(assembly, "call creo_main");
+    requireContains(assembly, "creo_main:");
+    requireContains(assembly, "push rbp");
+    requireContains(assembly, "mov rbp, rsp");
+    requireContains(assembly, "pop rbp");
+    requireContains(assembly, "ret");
     requireContains(
         assembly,
         "mov dword [rbp - 4], 42"

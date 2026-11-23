@@ -41,9 +41,14 @@ if(BUILD_TESTING)
         tests/IRGeneratorTests.cpp
     )
 
+    add_executable(assembly_generator_tests
+        tests/AssemblyGeneratorTests.cpp
+    )
+
     target_include_directories(parser_tests PRIVATE include)
     target_link_libraries(semantic_tests PRIVATE creo_frontend)
     target_link_libraries(ir_generator_tests PRIVATE creo_frontend)
+    target_link_libraries(assembly_generator_tests PRIVATE creo_frontend)
 
     add_test(
         NAME parser_tests
@@ -61,14 +66,32 @@ if(BUILD_TESTING)
     )
 
     add_test(
-        NAME semantic_sample
-        COMMAND creo_compiler
-            ${CMAKE_CURRENT_SOURCE_DIR}/tests/test-2.creo
+        NAME assembly_generator_tests
+        COMMAND assembly_generator_tests
+    )
+
+    find_program(
+        NASM_EXECUTABLE
+        nasm
+        REQUIRED
+    )
+
+    find_program(
+        LD_EXECUTABLE
+        ld
+        REQUIRED
     )
 
     add_test(
-        NAME compiler_ir_smoke_test
-        COMMAND creo_compiler
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/test-3.creo
+        NAME backend_native_smoke
+        COMMAND
+            bash
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_backend_smoke_test.sh
+            $<TARGET_FILE:creo_compiler>
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/test-4.creo
+            ${CMAKE_CURRENT_BINARY_DIR}/backend-smoke
+            ${NASM_EXECUTABLE}
+            ${LD_EXECUTABLE}
+            42
     )
 endif()
