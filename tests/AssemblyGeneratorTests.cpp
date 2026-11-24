@@ -1,6 +1,7 @@
 #include <exception>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -31,6 +32,16 @@ void requireContains(
     );
 }
 
+void requireNotContains(
+    const std::string& text,
+    const std::string& unexpected
+) {
+    require(
+        text.find(unexpected) == std::string::npos,
+        "unexpected assembly fragment: " + unexpected
+    );
+}
+
 std::string generateAssembly(
     const IRProgram& program
 ) {
@@ -40,6 +51,32 @@ std::string generateAssembly(
     generator.generate(program, output);
 
     return output.str();
+}
+
+void expectGenerationFailure(
+    const IRProgram& program,
+    const std::string& expectedMessage
+) {
+    std::ostringstream output;
+    AssemblyGenerator generator;
+    bool rejected = false;
+
+    try {
+        generator.generate(program, output);
+    } catch (const std::runtime_error& error) {
+        rejected =
+            std::string(error.what()).find(expectedMessage)
+            != std::string::npos;
+    }
+
+    require(
+        rejected,
+        "expected assembly error containing '" + expectedMessage + "'"
+    );
+    require(
+        output.str().empty(),
+        "invalid IR should be rejected before assembly output"
+    );
 }
 
 IRProgram makeMainProgram(
@@ -230,36 +267,25 @@ void testUnaryOperations() {
 }
 
 void testUnsupportedOperationIsRejectedBeforeOutput() {
-    const IRProgram program = makeMainProgram({
-        IRInstruction{
-            .op = IROp::Call,
-            .callee = "out"
-        },
-        IRInstruction{
-            .op = IROp::Return
-        }
-    });
+    const std::vector<IROp> unsupportedOperations{
+        IROp::Call,
+        IROp::Jump,
+        IROp::Branch,
+        IROp::Less,
+        IROp::LessEqual,
+        IROp::Greater,
+        IROp::GreaterEqual,
+        IROp::Equal,
+        IROp::NotEqual
+    };
 
-    std::ostringstream output;
-    AssemblyGenerator generator;
-
-    bool rejected = false;
-
-    try {
-        generator.generate(program, output);
+    for (const IROp operation : unsupportedOperations) {
+        const IRProgram program = makeMainProgram({
+            IRInstruction{.op = operation},
+            IRInstruction{.op = IROp::Return}
+        });
+        expectGenerationFailure(program, "not supported");
     }
-    catch (const std::runtime_error& error) {
-        rejected =
-            std::string(error.what()).find(
-                "not supported"
-            ) != std::string::npos;
-    }
-
-    require(rejected, "call instruction should be rejected");
-    require(
-        output.str().empty(),
-        "validation should happen before assembly output"
-    );
 }
 
 void testParametersAreRejected() {
@@ -276,19 +302,218 @@ void testParametersAreRejected() {
         }
     );
 
-    bool rejected = false;
+    expectGenerationFailure(program, "parameters are not supported");
+}
 
+void testMissingMainIsRejectedBeforeOutput() {
+    IRFunction helper;
+    helper.name = "helper";
+    helper.returnType = Type::Int;
+    helper.blocks.push_back(IRBlock{
+        .name = "entry",
+        .instructions = {IRInstruction{.op = IROp::Return}}
+    });
+
+    IRProgram program;
+    program.functions.push_back(std::move(helper));
+
+    expectGenerationFailure(program, "no main function");
+}
+
+void testMalformedInstructionShapesAreRejected() {
+    const std::vector<std::pair<IRInstruction, std::string>> invalidInstructions{
+        {
+            IRInstruction{
+                .op = IROp::ConstInt,
+                .intValue = 12
+            },
+            "requires a destination"
+        },
+        {
+            IRInstruction{
+                .op = IROp::Load,
+                .dst = "%t0"
+            },
+            "expects 1 argument(s), got 0"
+        },
+        {
+            IRInstruction{
+                .op = IROp::Store,
+                .args = {"%t0"}
+            },
+            "expects 2 argument(s), got 1"
+        },
+        {
+            IRInstruction{
+                .op = IROp::Add,
+                .dst = "%t1",
+                .args = {"%t0"}
+            },
+            "expects 2 argument(s), got 1"
+        },
+        {
+            IRInstruction{
+                .op = IROp::Not,
+                .dst = "%t1"
+            },
+            "expects 1 argument(s), got 0"
+        },
+        {
+            IRInstruction{
+                .op = IROp::Return,
+                .args = {"%t0", "%t1"}
+            },
+            "return expects zero or one argument"
+        }
+    };
+
+    for (const auto& [instruction, expectedMessage] : invalidInstructions) {
+        expectGenerationFailure(
+            makeMainProgram({instruction}),
+            expectedMessage
+        );
+    }
+}
+
+void testZeroSizedFrameDoesNotAdjustStack() {
+    const std::string assembly = generateAssembly(
+        makeMainProgram({IRInstruction{.op = IROp::Return}})
+    );
+
+    requireNotContains(assembly, "sub rsp,");
+    requireContains(assembly, "creo_main:");
+    requireContains(assembly, "    ret\n");
+}
+
+void testLargeFrameRoundsUpToSixteenByteAlignment() {
+    std::vector<IRInstruction> instructions;
+    std::vector<IRLocal> locals;
+
+    for (int index = 0; index < 5; ++index) {
+        const std::string localName = "local" + std::to_string(index);
+        const std::string temporaryName = "%t" + std::to_string(index);
+        locals.push_back(IRLocal{localName, Type::Int});
+        instructions.push_back(IRInstruction{
+            .op = IROp::ConstInt,
+            .type = Type::Int,
+            .dst = temporaryName,
+            .intValue = index
+        });
+        instructions.push_back(IRInstruction{
+            .op = IROp::Store,
+            .args = {temporaryName, localName}
+        });
+    }
+    instructions.push_back(IRInstruction{.op = IROp::Return});
+
+    const std::string assembly = generateAssembly(
+        makeMainProgram(std::move(instructions), std::move(locals))
+    );
+
+    requireContains(assembly, "sub rsp, 48");
+    requireContains(assembly, "mov dword [rbp - 20], eax");
+}
+
+void testIntegerBoundaryConstantsAreEmittedExactly() {
+    const IRProgram program = makeMainProgram({
+        IRInstruction{
+            .op = IROp::ConstInt,
+            .type = Type::Int,
+            .dst = "%t0",
+            .intValue = std::numeric_limits<int>::min()
+        },
+        IRInstruction{
+            .op = IROp::ConstInt,
+            .type = Type::Int,
+            .dst = "%t1",
+            .intValue = std::numeric_limits<int>::max()
+        },
+        IRInstruction{
+            .op = IROp::Return,
+            .args = {"%t0"}
+        }
+    });
+
+    const std::string assembly = generateAssembly(program);
+    requireContains(assembly, "mov dword [rbp - 4], -2147483648");
+    requireContains(assembly, "mov dword [rbp - 8], 2147483647");
+}
+
+void testBooleanConstantsEmitZeroAndOne() {
+    const IRProgram program = makeMainProgram({
+        IRInstruction{
+            .op = IROp::ConstBool,
+            .type = Type::Bool,
+            .dst = "%false",
+            .boolValue = false
+        },
+        IRInstruction{
+            .op = IROp::ConstBool,
+            .type = Type::Bool,
+            .dst = "%true",
+            .boolValue = true
+        },
+        IRInstruction{
+            .op = IROp::Return,
+            .args = {"%true"}
+        }
+    });
+
+    const std::string assembly = generateAssembly(program);
+    requireContains(assembly, "mov dword [rbp - 4], 0");
+    requireContains(assembly, "mov dword [rbp - 8], 1");
+}
+
+void testMultipleFunctionsReceiveDistinctLabels() {
+    IRFunction helper;
+    helper.name = "helper";
+    helper.returnType = Type::Int;
+    helper.blocks.push_back(IRBlock{
+        .name = "entry",
+        .instructions = {
+            IRInstruction{
+                .op = IROp::ConstInt,
+                .type = Type::Int,
+                .dst = "%helper",
+                .intValue = 7
+            },
+            IRInstruction{
+                .op = IROp::Return,
+                .args = {"%helper"}
+            }
+        }
+    });
+
+    IRProgram program = makeMainProgram({
+        IRInstruction{.op = IROp::Return}
+    });
+    program.functions.push_back(std::move(helper));
+
+    const std::string assembly = generateAssembly(program);
+    requireContains(assembly, "creo_main:");
+    requireContains(assembly, "creo_helper:");
+    requireContains(assembly, ".L_main_entry:");
+    requireContains(assembly, ".L_helper_entry:");
+}
+
+void testOutputStreamFailureIsReported() {
+    const IRProgram program = makeMainProgram({
+        IRInstruction{.op = IROp::Return}
+    });
+    std::ostringstream output;
+    output.setstate(std::ios::badbit);
+
+    bool reported = false;
     try {
-        static_cast<void>(generateAssembly(program));
-    }
-    catch (const std::runtime_error& error) {
-        rejected =
-            std::string(error.what()).find(
-                "parameters"
-            ) != std::string::npos;
+        AssemblyGenerator generator;
+        generator.generate(program, output);
+    } catch (const std::runtime_error& error) {
+        reported =
+            std::string(error.what()).find("failed while writing output")
+            != std::string::npos;
     }
 
-    require(rejected, "parameters should be rejected");
+    require(reported, "failed output stream should report an assembly error");
 }
 
 }
@@ -320,6 +545,38 @@ int main() {
         {
             "function parameters",
             testParametersAreRejected
+        },
+        {
+            "missing main",
+            testMissingMainIsRejectedBeforeOutput
+        },
+        {
+            "malformed instruction shapes",
+            testMalformedInstructionShapesAreRejected
+        },
+        {
+            "zero sized stack frame",
+            testZeroSizedFrameDoesNotAdjustStack
+        },
+        {
+            "large stack frame alignment",
+            testLargeFrameRoundsUpToSixteenByteAlignment
+        },
+        {
+            "integer boundary constants",
+            testIntegerBoundaryConstantsAreEmittedExactly
+        },
+        {
+            "boolean constants",
+            testBooleanConstantsEmitZeroAndOne
+        },
+        {
+            "multiple function labels",
+            testMultipleFunctionsReceiveDistinctLabels
+        },
+        {
+            "output stream failure",
+            testOutputStreamFailureIsReported
         }
     };
 
