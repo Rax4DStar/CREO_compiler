@@ -94,4 +94,32 @@ if(BUILD_TESTING)
             ${LD_EXECUTABLE}
             42
     )
+
+    add_test(
+        NAME backend_control_flow_and_calls
+        COMMAND
+            bash
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_backend_smoke_test.sh
+            $<TARGET_FILE:creo_compiler>
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/test-2.creo
+            ${CMAKE_CURRENT_BINARY_DIR}/backend-control-flow
+            ${NASM_EXECUTABLE}
+            ${LD_EXECUTABLE}
+            0
+            "55"
+    )
+
+    add_test(
+        NAME backend_stack_arguments
+        COMMAND
+            bash
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_backend_smoke_test.sh
+            $<TARGET_FILE:creo_compiler>
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/test-calls.creo
+            ${CMAKE_CURRENT_BINARY_DIR}/backend-stack-arguments
+            ${NASM_EXECUTABLE}
+            ${LD_EXECUTABLE}
+            28
+            "28\n-7\n0"
+    )
 endif()

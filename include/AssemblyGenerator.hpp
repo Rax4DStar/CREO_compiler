@@ -19,6 +19,7 @@ private:
         std::unordered_map<std::string, int> stackSlots;
         int nextOffset{0};
         std::string returnLabel;
+        std::string functionName;
     };
     FunctionContext _context;
 
@@ -78,6 +79,16 @@ private:
     );
 
     void emitUnary(
+        const IRInstruction& instruction,
+        std::ostream& output
+    );
+
+    void emitComparison(
+        const IRInstruction& instruction,
+        std::ostream& output
+    );
+
+    void emitCall(
         const IRInstruction& instruction,
         std::ostream& output
     );

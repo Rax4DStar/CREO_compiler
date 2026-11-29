@@ -267,42 +267,117 @@ void testUnaryOperations() {
 }
 
 void testUnsupportedOperationIsRejectedBeforeOutput() {
-    const std::vector<IROp> unsupportedOperations{
-        IROp::Call,
-        IROp::Jump,
-        IROp::Branch,
-        IROp::Less,
-        IROp::LessEqual,
-        IROp::Greater,
-        IROp::GreaterEqual,
-        IROp::Equal,
-        IROp::NotEqual
-    };
-
-    for (const IROp operation : unsupportedOperations) {
-        const IRProgram program = makeMainProgram({
-            IRInstruction{.op = operation},
-            IRInstruction{.op = IROp::Return}
-        });
-        expectGenerationFailure(program, "not supported");
-    }
+    const IRProgram program = makeMainProgram({
+        IRInstruction{.op = static_cast<IROp>(999)},
+        IRInstruction{.op = IROp::Return}
+    });
+    expectGenerationFailure(program, "not supported");
 }
 
-void testParametersAreRejected() {
-    IRProgram program = makeMainProgram({
-        IRInstruction{
-            .op = IROp::Return
+void testComparisonsAndConditionalBranches() {
+    IRFunction main;
+    main.name = "main";
+    main.returnType = Type::Int;
+    main.blocks = {
+        IRBlock{
+            .name = "entry",
+            .instructions = {
+                IRInstruction{.op = IROp::ConstInt, .type = Type::Int, .dst = "%left", .intValue = 4},
+                IRInstruction{.op = IROp::ConstInt, .type = Type::Int, .dst = "%right", .intValue = 9},
+                IRInstruction{.op = IROp::Less, .type = Type::Bool, .dst = "%lt", .args = {"%left", "%right"}},
+                IRInstruction{.op = IROp::LessEqual, .type = Type::Bool, .dst = "%le", .args = {"%left", "%right"}},
+                IRInstruction{.op = IROp::Greater, .type = Type::Bool, .dst = "%gt", .args = {"%left", "%right"}},
+                IRInstruction{.op = IROp::GreaterEqual, .type = Type::Bool, .dst = "%ge", .args = {"%left", "%right"}},
+                IRInstruction{.op = IROp::Equal, .type = Type::Bool, .dst = "%eq", .args = {"%left", "%right"}},
+                IRInstruction{.op = IROp::NotEqual, .type = Type::Bool, .dst = "%ne", .args = {"%left", "%right"}},
+                IRInstruction{.op = IROp::Branch, .args = {"%lt"}, .trueTarget = "yes", .falseTarget = "no"}
+            }
+        },
+        IRBlock{.name = "yes", .instructions = {IRInstruction{.op = IROp::ConstInt, .type = Type::Int, .dst = "%yes", .intValue = 1}, IRInstruction{.op = IROp::Return, .args = {"%yes"}}}},
+        IRBlock{.name = "no", .instructions = {IRInstruction{.op = IROp::ConstInt, .type = Type::Int, .dst = "%no", .intValue = 0}, IRInstruction{.op = IROp::Return, .args = {"%no"}}}}
+    };
+    IRProgram program;
+    program.functions.push_back(std::move(main));
+
+    const std::string assembly = generateAssembly(program);
+    for (const std::string fragment : {"setl al", "setle al", "setg al", "setge al", "sete al", "setne al"}) {
+        requireContains(assembly, fragment);
+    }
+    requireContains(assembly, "jne .L_main_yes");
+    requireContains(assembly, "jmp .L_main_no");
+}
+
+void testJumpAndLoopBackEdge() {
+    IRFunction main;
+    main.name = "main";
+    main.returnType = Type::Int;
+    main.blocks = {
+        IRBlock{.name = "entry", .instructions = {IRInstruction{.op = IROp::Jump, .target = "loop"}}},
+        IRBlock{.name = "loop", .instructions = {IRInstruction{.op = IROp::Jump, .target = "exit"}}},
+        IRBlock{.name = "exit", .instructions = {IRInstruction{.op = IROp::ConstInt, .type = Type::Int, .dst = "%result", .intValue = 0}, IRInstruction{.op = IROp::Return, .args = {"%result"}}}}
+    };
+    IRProgram program;
+    program.functions.push_back(std::move(main));
+    const std::string assembly = generateAssembly(program);
+    requireContains(assembly, "jmp .L_main_loop");
+    requireContains(assembly, "jmp .L_main_exit");
+}
+
+void testCallArityAndInvalidTargetsAreRejected() {
+    IRFunction helper;
+    helper.name = "helper";
+    helper.parameters = {{"value", Type::Int}};
+    helper.blocks.push_back(IRBlock{
+        .name = "entry",
+        .instructions = {IRInstruction{.op = IROp::Return}}
+    });
+    IRProgram wrongArity = makeMainProgram({
+        IRInstruction{.op = IROp::Call, .type = Type::Void, .callee = "helper"},
+        IRInstruction{.op = IROp::Return}
+    });
+    wrongArity.functions.push_back(helper);
+    expectGenerationFailure(wrongArity, "expects 1 argument(s), got 0");
+
+    expectGenerationFailure(
+        makeMainProgram({
+            IRInstruction{.op = IROp::Jump, .target = "missing"}
+        }),
+        "unknown block target 'missing'"
+    );
+}
+
+void testParametersAndFunctionCalls() {
+    IRFunction add;
+    add.name = "add";
+    add.returnType = Type::Int;
+    add.parameters = {{"left", Type::Int}, {"right", Type::Int}};
+    add.blocks.push_back(IRBlock{
+        .name = "entry",
+        .instructions = {
+            IRInstruction{.op = IROp::Load, .type = Type::Int, .dst = "%left", .args = {"left"}},
+            IRInstruction{.op = IROp::Load, .type = Type::Int, .dst = "%right", .args = {"right"}},
+            IRInstruction{.op = IROp::Add, .type = Type::Int, .dst = "%sum", .args = {"%left", "%right"}},
+            IRInstruction{.op = IROp::Return, .args = {"%sum"}}
         }
     });
+    IRProgram program = makeMainProgram({
+        IRInstruction{.op = IROp::ConstInt, .type = Type::Int, .dst = "%a", .intValue = 20},
+        IRInstruction{.op = IROp::ConstInt, .type = Type::Int, .dst = "%b", .intValue = 22},
+        IRInstruction{.op = IROp::Call, .type = Type::Int, .dst = "%result", .args = {"%a", "%b"}, .callee = "add"},
+        IRInstruction{.op = IROp::Call, .type = Type::Void, .args = {"%result"}, .callee = "out"},
+        IRInstruction{.op = IROp::Return, .args = {"%result"}}
+    });
+    program.functions.push_back(std::move(add));
 
-    program.functions[0].parameters.push_back(
-        IRParameter{
-            .name = "value",
-            .type = Type::Int
-        }
-    );
-
-    expectGenerationFailure(program, "parameters are not supported");
+    const std::string assembly = generateAssembly(program);
+    requireContains(assembly, "mov eax, edi");
+    requireContains(assembly, "mov dword [rbp - 4], eax");
+    requireContains(assembly, "mov edi, dword [rbp - 4]");
+    requireContains(assembly, "mov esi, dword [rbp - 8]");
+    requireContains(assembly, "call creo_add");
+    requireContains(assembly, "call creo_out");
+    requireContains(assembly, "creo_out:");
+    requireContains(assembly, "mov dword [rbp - 12], eax");
 }
 
 void testMissingMainIsRejectedBeforeOutput() {
@@ -380,7 +455,14 @@ void testZeroSizedFrameDoesNotAdjustStack() {
         makeMainProgram({IRInstruction{.op = IROp::Return}})
     );
 
-    requireNotContains(assembly, "sub rsp,");
+    const std::size_t mainStart = assembly.find("creo_main:");
+    const std::size_t runtimeStart = assembly.find("creo_out:");
+    require(mainStart != std::string::npos, "main function label is missing");
+    const std::string mainAssembly = assembly.substr(
+        mainStart,
+        runtimeStart - mainStart
+    );
+    requireNotContains(mainAssembly, "sub rsp,");
     requireContains(assembly, "creo_main:");
     requireContains(assembly, "    ret\n");
 }
@@ -543,8 +625,20 @@ int main() {
             testUnsupportedOperationIsRejectedBeforeOutput
         },
         {
-            "function parameters",
-            testParametersAreRejected
+            "parameters and function calls",
+            testParametersAndFunctionCalls
+        },
+        {
+            "comparisons and conditional branches",
+            testComparisonsAndConditionalBranches
+        },
+        {
+            "jumps and loop back edges",
+            testJumpAndLoopBackEdge
+        },
+        {
+            "call arity and invalid targets",
+            testCallArityAndInvalidTargetsAreRejected
         },
         {
             "missing main",
