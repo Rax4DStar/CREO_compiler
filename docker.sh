@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-IMAGE_NAME="dev-env-gsisi"
-CONTAINER_NAME="dev-env-creo-container"
+IMAGE_NAME="dev-env-creo-llvm"
+CONTAINER_NAME="dev-env-creo-llvm-container"
 CONTAINER_ENTRY="/bin/bash"
 WORK_DIR="/home/dev/creo"
 DOCKERFILE="Docker File"

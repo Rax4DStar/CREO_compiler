@@ -2,16 +2,22 @@ FROM --platform=linux/amd64 ubuntu:26.04
 
 ARG DEBIAN_FRONTEND=noninteractive
 
-# Install GCC 15 for experimental C++26 support and x86-64 assembly tools.
+# Install GCC 15, LLVM's development libraries, and the x86-64 linker.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         gcc-15 \
         g++-15 \
+        llvm-dev \
         make \
         cmake \
         gdb \
-        nasm \
         sudo \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+# LLVM's exported CMake targets require zstd's package configuration.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libzstd-dev \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 

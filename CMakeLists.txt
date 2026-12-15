@@ -2,6 +2,10 @@ cmake_minimum_required(VERSION 3.26)
 
 project(creo LANGUAGES CXX)
 
+find_package(zstd CONFIG REQUIRED)
+find_package(LLVM REQUIRED CONFIG)
+message(STATUS "Found LLVM ${LLVM_PACKAGE_VERSION}")
+
 set(CMAKE_CXX_STANDARD 26)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -16,6 +20,12 @@ target_include_directories(creo_frontend
         ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
+target_include_directories(creo_frontend SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
+separate_arguments(LLVM_DEFINITIONS_LIST NATIVE_COMMAND "${LLVM_DEFINITIONS}")
+target_compile_options(creo_frontend PRIVATE ${LLVM_DEFINITIONS_LIST})
+llvm_map_components_to_libnames(CREO_LLVM_LIBS core support native nativecodegen)
+target_link_libraries(creo_frontend PUBLIC ${CREO_LLVM_LIBS})
+
 add_executable(creo_compiler src/main.cpp)
 
 target_link_libraries(creo_compiler
@@ -28,10 +38,7 @@ option(BUILD_TESTING "Build the creo tests" ON)
 if(BUILD_TESTING)
     enable_testing()
 
-    add_executable(parser_tests
-        tests/ParserTests.cpp
-        ${SOURCES}
-    )
+    add_executable(parser_tests tests/ParserTests.cpp)
 
     add_executable(semantic_tests
         tests/SemanticAnalyserTests.cpp
@@ -41,14 +48,15 @@ if(BUILD_TESTING)
         tests/IRGeneratorTests.cpp
     )
 
-    add_executable(assembly_generator_tests
-        tests/AssemblyGeneratorTests.cpp
+    add_executable(llvm_backend_tests
+        tests/LLVMBackendTests.cpp
     )
 
     target_include_directories(parser_tests PRIVATE include)
+    target_link_libraries(parser_tests PRIVATE creo_frontend)
     target_link_libraries(semantic_tests PRIVATE creo_frontend)
     target_link_libraries(ir_generator_tests PRIVATE creo_frontend)
-    target_link_libraries(assembly_generator_tests PRIVATE creo_frontend)
+    target_link_libraries(llvm_backend_tests PRIVATE creo_frontend)
 
     add_test(
         NAME parser_tests
@@ -66,59 +74,46 @@ if(BUILD_TESTING)
     )
 
     add_test(
-        NAME assembly_generator_tests
-        COMMAND assembly_generator_tests
+        NAME llvm_backend_tests
+        COMMAND llvm_backend_tests
     )
 
-    find_program(
-        NASM_EXECUTABLE
-        nasm
-        REQUIRED
-    )
-
-    find_program(
-        LD_EXECUTABLE
-        ld
-        REQUIRED
-    )
+    set(CREO_NATIVE_LINKER ${CMAKE_CXX_COMPILER})
 
     add_test(
-        NAME backend_native_smoke
+        NAME backend_llvm_object_smoke
         COMMAND
             bash
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_backend_smoke_test.sh
             $<TARGET_FILE:creo_compiler>
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/test-4.creo
             ${CMAKE_CURRENT_BINARY_DIR}/backend-smoke
-            ${NASM_EXECUTABLE}
-            ${LD_EXECUTABLE}
+            ${CREO_NATIVE_LINKER}
             42
     )
 
     add_test(
-        NAME backend_control_flow_and_calls
+        NAME backend_llvm_control_flow_and_calls
         COMMAND
             bash
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_backend_smoke_test.sh
             $<TARGET_FILE:creo_compiler>
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/test-2.creo
             ${CMAKE_CURRENT_BINARY_DIR}/backend-control-flow
-            ${NASM_EXECUTABLE}
-            ${LD_EXECUTABLE}
+            ${CREO_NATIVE_LINKER}
             0
             "55"
     )
 
     add_test(
-        NAME backend_stack_arguments
+        NAME backend_llvm_stack_arguments
         COMMAND
             bash
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_backend_smoke_test.sh
             $<TARGET_FILE:creo_compiler>
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/test-calls.creo
             ${CMAKE_CURRENT_BINARY_DIR}/backend-stack-arguments
-            ${NASM_EXECUTABLE}
-            ${LD_EXECUTABLE}
+            ${CREO_NATIVE_LINKER}
             28
             "28\n-7\n0"
     )

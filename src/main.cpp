@@ -1,4 +1,5 @@
 #include <exception>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -7,10 +8,10 @@
 #include <utility>
 #include <vector>
 
-#include "AssemblyGenerator.hpp"
 #include "IR.hpp"
 #include "IRGenerator.hpp"
 #include "IRPrinter.hpp"
+#include "LLVMBackend.hpp"
 #include "Lexer.hpp"
 #include "Parser.hpp"
 #include "SemanticAnalyser.hpp"
@@ -18,13 +19,13 @@
 
 /**
  * Usage:
- * ./si_compiler <source_file.si> <output_file.asm>
+ * ./creo_compiler <source_file.creo> <output_file.o|output_file.ll>
  */
 int main(int argc, char* argv[]) {
     if (argc != 3) {
         std::cerr
             << "Usage: " << argv[0]
-            << " <source_file.si> <output_file.asm>\n";
+            << " <source_file.creo> <output_file.o|output_file.ll>\n";
 
         return 1;
     }
@@ -75,41 +76,30 @@ int main(int argc, char* argv[]) {
         std::cout
             << "-----------------------------------\n";
 
-        std::ostringstream assemblyBuffer;
-
-        AssemblyGenerator assemblyGenerator;
-        assemblyGenerator.generate(ir, assemblyBuffer);
-
-        std::ofstream assemblyFile(
-            argv[2],
-            std::ios::binary | std::ios::trunc
-        );
-
-        if (!assemblyFile) {
-            std::cerr
-                << "Error: could not open output file '"
-                << argv[2]
-                << "'\n";
-
-            return 1;
+        LLVMBackend backend;
+        if (std::filesystem::path(argv[2]).extension() == ".ll") {
+            std::ofstream irFile(
+                argv[2],
+                std::ios::binary | std::ios::trunc
+            );
+            if (!irFile) {
+                throw std::runtime_error(
+                    "could not open LLVM IR output file '" +
+                    std::string(argv[2]) + "'"
+                );
+            }
+            irFile << backend.generateIR(ir);
+            if (!irFile) {
+                throw std::runtime_error(
+                    "failed while writing LLVM IR output file '" +
+                    std::string(argv[2]) + "'"
+                );
+            }
+            std::cout << "LLVM IR written to " << argv[2] << '\n';
+        } else {
+            backend.emitObject(ir, argv[2]);
+            std::cout << "Object file written to " << argv[2] << '\n';
         }
-
-        assemblyFile << assemblyBuffer.str();
-        assemblyFile.close();
-
-        if (!assemblyFile) {
-            std::cerr
-                << "Error: failed while writing output file '"
-                << argv[2]
-                << "'\n";
-
-            return 1;
-        }
-
-        std::cout
-            << "Assembly written to "
-            << argv[2]
-            << '\n';
     }
     catch (const std::exception& error) {
         std::cerr
