@@ -1,5 +1,6 @@
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -21,6 +22,16 @@ void requireContains(const std::string& text, const std::string& value) {
         text.find(value) != std::string::npos,
         "LLVM IR does not contain expected text: " + value
     );
+}
+
+void expectFailure(const IRProgram& program, const std::string& message) {
+    bool rejected = false;
+    try {
+        static_cast<void>(LLVMBackend{}.generateIR(program));
+    } catch (const std::exception& error) {
+        rejected = std::string(error.what()).find(message) != std::string::npos;
+    }
+    require(rejected, "expected LLVM backend error containing: " + message);
 }
 
 IRProgram makeProgram(
@@ -147,7 +158,7 @@ void testControlFlowLowersToLLVMBranches() {
     requireContains(ir, "label %no");
 }
 
-void testInvalidIRIsRejectedByVerifier() {
+void testUnknownBranchTargetsAreRejected() {
     const IRProgram program = makeProgram({
         IRInstruction{.op = IROp::ConstBool, .type = Type::Bool, .dst = "%condition", .boolValue = true},
         IRInstruction{.op = IROp::Branch, .args = {"%condition"}, .trueTarget = "missing", .falseTarget = "missing"}
@@ -161,6 +172,235 @@ void testInvalidIRIsRejectedByVerifier() {
     require(rejected, "invalid branch targets should be rejected");
 }
 
+void testLLVMVerifierRejectsUnterminatedBlocks() {
+    bool rejected = false;
+    try {
+        static_cast<void>(LLVMBackend{}.generateIR(makeProgram({})));
+    } catch (const std::runtime_error& error) {
+        rejected = std::string(error.what()).find("invalid generated module") != std::string::npos;
+    }
+    require(rejected, "LLVM verifier should reject blocks without terminators");
+}
+
+void testIntegerBoundariesAndBooleanBranchValues() {
+    IRFunction main;
+    main.name = "main";
+    main.returnType = Type::Int;
+    main.blocks = {
+        IRBlock{
+            .name = "entry",
+            .instructions = {
+                IRInstruction{.op = IROp::ConstInt, .type = Type::Int, .dst = "%min", .intValue = std::numeric_limits<int>::min()},
+                IRInstruction{.op = IROp::Call, .type = Type::Void, .args = {"%min"}, .callee = "out"},
+                IRInstruction{.op = IROp::ConstInt, .type = Type::Int, .dst = "%max", .intValue = std::numeric_limits<int>::max()},
+                IRInstruction{.op = IROp::Call, .type = Type::Void, .args = {"%max"}, .callee = "out"},
+                IRInstruction{.op = IROp::ConstBool, .type = Type::Bool, .dst = "%false", .boolValue = false},
+                IRInstruction{.op = IROp::Branch, .args = {"%false"}, .trueTarget = "true_path", .falseTarget = "false_path"}
+            }
+        },
+        IRBlock{
+            .name = "true_path",
+            .instructions = {
+                IRInstruction{.op = IROp::ConstBool, .type = Type::Bool, .dst = "%true", .boolValue = true},
+                IRInstruction{.op = IROp::Branch, .args = {"%true"}, .trueTarget = "one", .falseTarget = "two"}
+            }
+        },
+        IRBlock{.name = "false_path", .instructions = {IRInstruction{.op = IROp::ConstInt, .type = Type::Int, .dst = "%zero", .intValue = 0}, IRInstruction{.op = IROp::Return, .args = {"%zero"}}}},
+        IRBlock{.name = "one", .instructions = {IRInstruction{.op = IROp::ConstInt, .type = Type::Int, .dst = "%one", .intValue = 1}, IRInstruction{.op = IROp::Return, .args = {"%one"}}}},
+        IRBlock{.name = "two", .instructions = {IRInstruction{.op = IROp::ConstInt, .type = Type::Int, .dst = "%two", .intValue = 2}, IRInstruction{.op = IROp::Return, .args = {"%two"}}}}
+    };
+    IRProgram program;
+    program.functions.push_back(std::move(main));
+
+    const std::string ir = LLVMBackend{}.generateIR(program);
+    requireContains(ir, "i32 -2147483648");
+    requireContains(ir, "i32 2147483647");
+    requireContains(ir, "br i1 false");
+    requireContains(ir, "br i1 true");
+}
+
+void testLoopBackEdgeAndMultipleBlocks() {
+    IRFunction main;
+    main.name = "main";
+    main.returnType = Type::Int;
+    main.blocks = {
+        IRBlock{
+            .name = "entry",
+            .instructions = {
+                IRInstruction{.op = IROp::Jump, .target = "loop"}
+            }
+        },
+        IRBlock{
+            .name = "loop",
+            .instructions = {
+                IRInstruction{.op = IROp::ConstBool, .type = Type::Bool, .dst = "%again", .boolValue = false},
+                IRInstruction{.op = IROp::Branch, .args = {"%again"}, .trueTarget = "loop", .falseTarget = "exit"}
+            }
+        },
+        IRBlock{
+            .name = "exit",
+            .instructions = {
+                IRInstruction{.op = IROp::ConstInt, .type = Type::Int, .dst = "%zero", .intValue = 0},
+                IRInstruction{.op = IROp::Return, .args = {"%zero"}}
+            }
+        }
+    };
+    IRProgram program;
+    program.functions.push_back(std::move(main));
+
+    const std::string ir = LLVMBackend{}.generateIR(program);
+    requireContains(ir, "br label %loop");
+    requireContains(ir, "label %exit");
+}
+
+void testNoMainAndInvalidFunctionTypesAreRejected() {
+    IRFunction helper;
+    helper.name = "helper";
+    helper.returnType = Type::Void;
+    helper.blocks.push_back(IRBlock{
+        .name = "entry",
+        .instructions = {IRInstruction{.op = IROp::Return}}
+    });
+    IRProgram noMain;
+    noMain.functions.push_back(helper);
+    expectFailure(noMain, "no main function");
+
+    IRFunction invalidMain;
+    invalidMain.name = "main";
+    invalidMain.returnType = Type::Int;
+    invalidMain.locals = {{"bad", Type::Void}};
+    invalidMain.blocks.push_back(IRBlock{
+        .name = "entry",
+        .instructions = {IRInstruction{.op = IROp::ConstInt, .type = Type::Int, .dst = "%zero", .intValue = 0}, IRInstruction{.op = IROp::Return, .args = {"%zero"}}}
+    });
+    IRProgram invalidLocal;
+    invalidLocal.functions.push_back(std::move(invalidMain));
+    expectFailure(invalidLocal, "invalid type");
+
+    IRProgram duplicateLocals = makeProgram(
+        {IRInstruction{.op = IROp::Return, .args = {"%zero"}}},
+        {{"value", Type::Int}, {"value", Type::Bool}}
+    );
+    expectFailure(duplicateLocals, "duplicate storage name 'value'");
+}
+
+void testMalformedReferencesAndCallSignaturesAreRejected() {
+    expectFailure(
+        makeProgram({IRInstruction{.op = IROp::Load, .type = Type::Int, .dst = "%value", .args = {"missing"}}}),
+        "unknown local or parameter 'missing'"
+    );
+    expectFailure(
+        makeProgram({IRInstruction{.op = IROp::Store, .args = {"%missing", "local"}}}, {{"local", Type::Int}}),
+        "unknown IR value '%missing'"
+    );
+    expectFailure(
+        makeProgram({IRInstruction{.op = IROp::Call, .type = Type::Int, .dst = "%value", .callee = "missing"}, IRInstruction{.op = IROp::Return, .args = {"%value"}}}),
+        "unknown function 'missing'"
+    );
+
+    IRFunction takesInt;
+    takesInt.name = "takes_int";
+    takesInt.parameters = {{"value", Type::Int}};
+    takesInt.returnType = Type::Int;
+    takesInt.blocks.push_back(IRBlock{
+        .name = "entry",
+        .instructions = {
+            IRInstruction{.op = IROp::Load, .type = Type::Int, .dst = "%value", .args = {"value"}},
+            IRInstruction{.op = IROp::Return, .args = {"%value"}}
+        }
+    });
+    IRProgram wrongArity = makeProgram({
+        IRInstruction{.op = IROp::Call, .type = Type::Int, .dst = "%result", .callee = "takes_int"},
+        IRInstruction{.op = IROp::Return, .args = {"%result"}}
+    });
+    wrongArity.functions.push_back(std::move(takesInt));
+    expectFailure(wrongArity, "wrong argument count");
+
+    IRProgram badBranchCondition = makeProgram({
+        IRInstruction{.op = IROp::ConstInt, .type = Type::Int, .dst = "%condition", .intValue = 1},
+        IRInstruction{.op = IROp::Branch, .args = {"%condition"}, .trueTarget = "entry", .falseTarget = "entry"}
+    });
+    expectFailure(badBranchCondition, "branch condition has an incompatible type");
+
+    expectFailure(
+        makeProgram({IRInstruction{.op = IROp::Load, .type = Type::Int, .dst = "%value", .args = {"local", "extra"}}}, {{"local", Type::Int}}),
+        "expects 1 argument(s), got 2"
+    );
+
+    IRFunction takesBool;
+    takesBool.name = "takes_bool";
+    takesBool.parameters = {{"value", Type::Bool}};
+    takesBool.returnType = Type::Int;
+    takesBool.blocks.push_back(IRBlock{
+        .name = "entry",
+        .instructions = {
+            IRInstruction{.op = IROp::ConstInt, .type = Type::Int, .dst = "%zero", .intValue = 0},
+            IRInstruction{.op = IROp::Return, .args = {"%zero"}}
+        }
+    });
+    IRProgram wrongType = makeProgram({
+        IRInstruction{.op = IROp::ConstInt, .type = Type::Int, .dst = "%value", .intValue = 1},
+        IRInstruction{.op = IROp::Call, .type = Type::Int, .dst = "%result", .args = {"%value"}, .callee = "takes_bool"},
+        IRInstruction{.op = IROp::Return, .args = {"%result"}}
+    });
+    wrongType.functions.push_back(std::move(takesBool));
+    expectFailure(wrongType, "function argument has an incompatible type");
+
+    expectFailure(
+        makeProgram({
+            IRInstruction{.op = IROp::ConstBool, .type = Type::Bool, .dst = "%value", .boolValue = true},
+            IRInstruction{.op = IROp::Store, .args = {"%value", "local"}},
+            IRInstruction{.op = IROp::ConstInt, .type = Type::Int, .dst = "%result", .intValue = 0},
+            IRInstruction{.op = IROp::Return, .args = {"%result"}}
+        }, {{"local", Type::Int}}),
+        "stored value has an incompatible type"
+    );
+
+    expectFailure(
+        makeProgram({
+            IRInstruction{.op = IROp::ConstBool, .type = Type::Bool, .dst = "%value", .boolValue = true},
+            IRInstruction{.op = IROp::Add, .type = Type::Int, .dst = "%result", .args = {"%value", "%value"}}
+        }),
+        "arithmetic operand has an incompatible type"
+    );
+}
+
+void testDuplicateFunctionsAndBlocksAreRejected() {
+    IRProgram duplicateFunctions = makeProgram({IRInstruction{.op = IROp::Return}});
+    duplicateFunctions.functions.push_back(duplicateFunctions.functions.front());
+    expectFailure(duplicateFunctions, "duplicate or reserved function 'main'");
+
+    IRFunction main;
+    main.name = "main";
+    main.returnType = Type::Int;
+    main.blocks = {
+        IRBlock{.name = "entry", .instructions = {IRInstruction{.op = IROp::Return, .args = {"%value"}}}},
+        IRBlock{.name = "entry", .instructions = {IRInstruction{.op = IROp::ConstInt, .type = Type::Int, .dst = "%value", .intValue = 0}}}
+    };
+    IRProgram duplicateBlocks;
+    duplicateBlocks.functions.push_back(std::move(main));
+    expectFailure(duplicateBlocks, "duplicate block 'entry'");
+}
+
+void testBackendCanBeReusedAndObjectOpenErrorsAreReported() {
+    const IRProgram program = makeProgram({
+        IRInstruction{.op = IROp::ConstInt, .type = Type::Int, .dst = "%value", .intValue = 5},
+        IRInstruction{.op = IROp::Return, .args = {"%value"}}
+    });
+    LLVMBackend backend;
+    const std::string first = backend.generateIR(program);
+    const std::string second = backend.generateIR(program);
+    require(first == second, "reusing a backend instance should produce stable IR");
+
+    bool rejected = false;
+    try {
+        backend.emitObject(program, "/dev/null/creo-invalid-output.o");
+    } catch (const std::runtime_error& error) {
+        rejected = std::string(error.what()).find("could not open object file") != std::string::npos;
+    }
+    require(rejected, "object output failures should be reported");
+}
+
 } // namespace
 
 int main() {
@@ -168,7 +408,14 @@ int main() {
         {"arithmetic and comparisons", testArithmeticAndComparisonsLowerToLLVM},
         {"storage, booleans, calls, and output", testStorageBooleansCallsAndOutputLowerToLLVM},
         {"control flow", testControlFlowLowersToLLVMBranches},
-        {"invalid IR validation", testInvalidIRIsRejectedByVerifier}
+        {"unknown branch targets", testUnknownBranchTargetsAreRejected},
+        {"LLVM verifier", testLLVMVerifierRejectsUnterminatedBlocks},
+        {"integer and boolean edges", testIntegerBoundariesAndBooleanBranchValues},
+        {"loop back edge", testLoopBackEdgeAndMultipleBlocks},
+        {"main and function type validation", testNoMainAndInvalidFunctionTypesAreRejected},
+        {"invalid references and calls", testMalformedReferencesAndCallSignaturesAreRejected},
+        {"duplicate functions and blocks", testDuplicateFunctionsAndBlocksAreRejected},
+        {"backend reuse and object errors", testBackendCanBeReusedAndObjectOpenErrorsAreReported}
     };
     int passed = 0;
     for (const auto& [name, test] : tests) {

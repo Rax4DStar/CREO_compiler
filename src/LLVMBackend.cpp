@@ -67,6 +67,104 @@ llvm::AllocaInst* requireStorage(
     return address->second;
 }
 
+llvm::Value* requireType(
+    llvm::Value* value,
+    llvm::Type* expected,
+    const std::string& role
+) {
+    if (value->getType() != expected) {
+        throw std::runtime_error(
+            "LLVM backend error: " + role + " has an incompatible type"
+        );
+    }
+    return value;
+}
+
+void validateInstructionShape(const IRInstruction& instruction) {
+    const auto requireCount = [&](std::size_t expected) {
+        if (instruction.args.size() != expected) {
+            throw std::runtime_error(
+                "LLVM backend error: instruction '" +
+                std::string(toString(instruction.op)) + "' expects " +
+                std::to_string(expected) + " argument(s), got " +
+                std::to_string(instruction.args.size())
+            );
+        }
+    };
+    const auto requireDestination = [&] {
+        if (instruction.dst.empty()) {
+            throw std::runtime_error(
+                "LLVM backend error: instruction '" +
+                std::string(toString(instruction.op)) +
+                "' requires a destination"
+            );
+        }
+    };
+
+    switch (instruction.op) {
+        case IROp::ConstInt:
+        case IROp::ConstBool:
+            requireDestination();
+            requireCount(0);
+            return;
+        case IROp::Load:
+            requireDestination();
+            requireCount(1);
+            return;
+        case IROp::Store:
+            requireCount(2);
+            return;
+        case IROp::Add:
+        case IROp::Subtract:
+        case IROp::Multiply:
+        case IROp::Divide:
+        case IROp::Less:
+        case IROp::LessEqual:
+        case IROp::Greater:
+        case IROp::GreaterEqual:
+        case IROp::Equal:
+        case IROp::NotEqual:
+            requireDestination();
+            requireCount(2);
+            return;
+        case IROp::Negate:
+        case IROp::Not:
+            requireDestination();
+            requireCount(1);
+            return;
+        case IROp::Call:
+            if (instruction.callee.empty()) {
+                throw std::runtime_error("LLVM backend error: call requires a callee");
+            }
+            if (instruction.type == Type::Void) {
+                if (!instruction.dst.empty()) {
+                    throw std::runtime_error("LLVM backend error: void call cannot define a result");
+                }
+            } else {
+                requireDestination();
+            }
+            return;
+        case IROp::Jump:
+            requireCount(0);
+            if (instruction.target.empty()) {
+                throw std::runtime_error("LLVM backend error: jump requires a target");
+            }
+            return;
+        case IROp::Branch:
+            requireCount(1);
+            if (instruction.trueTarget.empty() || instruction.falseTarget.empty()) {
+                throw std::runtime_error("LLVM backend error: branch requires two targets");
+            }
+            return;
+        case IROp::Return:
+            if (instruction.args.size() > 1) {
+                throw std::runtime_error("LLVM backend error: return expects zero or one argument");
+            }
+            return;
+    }
+    throw std::runtime_error("LLVM backend error: unknown IR operation");
+}
+
 ModuleState buildModule(const IRProgram& program) {
     ModuleState state{
         std::make_unique<llvm::LLVMContext>(),
@@ -77,6 +175,7 @@ ModuleState buildModule(const IRProgram& program) {
     state.module->setTargetTriple(llvm::Triple(targetTriple));
 
     std::unordered_map<std::string, llvm::Function*> functions;
+    bool hasMain = false;
     for (const IRFunction& function : program.functions) {
         if (functions.contains(function.name) || function.name == "out") {
             throw std::runtime_error(
@@ -84,9 +183,29 @@ ModuleState buildModule(const IRProgram& program) {
                 function.name + "'"
             );
         }
+        if (function.returnType == Type::Unknown) {
+            throw std::runtime_error(
+                "LLVM backend error: function '" + function.name +
+                "' has an unknown return type"
+            );
+        }
+        if (function.name == "main") {
+            hasMain = true;
+            if (function.returnType != Type::Int || !function.parameters.empty()) {
+                throw std::runtime_error(
+                    "LLVM backend error: main must have signature int main()"
+                );
+            }
+        }
         std::vector<llvm::Type*> parameterTypes;
         parameterTypes.reserve(function.parameters.size());
         for (const IRParameter& parameter : function.parameters) {
+            if (parameter.type == Type::Void || parameter.type == Type::Unknown) {
+                throw std::runtime_error(
+                    "LLVM backend error: parameter '" + parameter.name +
+                    "' has an invalid type"
+                );
+            }
             parameterTypes.push_back(llvmType(context, parameter.type));
         }
         llvm::FunctionType* signature = llvm::FunctionType::get(
@@ -101,6 +220,9 @@ ModuleState buildModule(const IRProgram& program) {
             state.module.get()
         );
         functions.emplace(function.name, llvmFunction);
+    }
+    if (!hasMain) {
+        throw std::runtime_error("LLVM backend error: IR program has no main function");
     }
 
     auto* outType = llvm::FunctionType::get(
@@ -170,6 +292,12 @@ ModuleState buildModule(const IRProgram& program) {
 
         llvm::IRBuilder<> prologue(blocks.at(function.blocks.front().name));
         for (const IRLocal& local : function.locals) {
+            if (local.type == Type::Void || local.type == Type::Unknown) {
+                throw std::runtime_error(
+                    "LLVM backend error: local '" + local.name +
+                    "' has an invalid type"
+                );
+            }
             if (storage.contains(local.name)) {
                 throw std::runtime_error(
                     "LLVM backend error: duplicate storage name '" + local.name + "'"
@@ -201,8 +329,12 @@ ModuleState buildModule(const IRProgram& program) {
         for (const IRBlock& block : function.blocks) {
             llvm::IRBuilder<> builder(blocks.at(block.name));
             for (const IRInstruction& instruction : block.instructions) {
+                validateInstructionShape(instruction);
                 switch (instruction.op) {
                     case IROp::ConstInt:
+                        if (instruction.type != Type::Int) {
+                            throw std::runtime_error("LLVM backend error: integer constant has a non-integer type");
+                        }
                         values[instruction.dst] = llvm::ConstantInt::get(
                             llvm::Type::getInt32Ty(context),
                             static_cast<std::uint32_t>(instruction.intValue),
@@ -210,6 +342,9 @@ ModuleState buildModule(const IRProgram& program) {
                         );
                         break;
                     case IROp::ConstBool:
+                        if (instruction.type != Type::Bool) {
+                            throw std::runtime_error("LLVM backend error: boolean constant has a non-boolean type");
+                        }
                         values[instruction.dst] = llvm::ConstantInt::get(
                             llvm::Type::getInt1Ty(context),
                             instruction.boolValue ? 1 : 0
@@ -217,6 +352,9 @@ ModuleState buildModule(const IRProgram& program) {
                         break;
                     case IROp::Load: {
                         auto* address = requireStorage(storage, instruction.args.at(0));
+                        if (address->getAllocatedType() != llvmType(context, instruction.type)) {
+                            throw std::runtime_error("LLVM backend error: load type does not match storage type");
+                        }
                         values[instruction.dst] = builder.CreateLoad(
                             address->getAllocatedType(),
                             address,
@@ -225,45 +363,59 @@ ModuleState buildModule(const IRProgram& program) {
                         break;
                     }
                     case IROp::Store:
-                        builder.CreateStore(
+                    {
+                        llvm::AllocaInst* address = requireStorage(storage, instruction.args.at(1));
+                        llvm::Value* value = requireType(
                             requireValue(values, instruction.args.at(0)),
-                            requireStorage(storage, instruction.args.at(1))
+                            address->getAllocatedType(),
+                            "stored value"
                         );
+                        builder.CreateStore(value, address);
                         break;
+                    }
                     case IROp::Add:
-                        values[instruction.dst] = builder.CreateAdd(
-                            requireValue(values, instruction.args.at(0)),
-                            requireValue(values, instruction.args.at(1)),
-                            instruction.dst
-                        );
-                        break;
                     case IROp::Subtract:
-                        values[instruction.dst] = builder.CreateSub(
-                            requireValue(values, instruction.args.at(0)),
-                            requireValue(values, instruction.args.at(1)),
-                            instruction.dst
-                        );
-                        break;
                     case IROp::Multiply:
-                        values[instruction.dst] = builder.CreateMul(
+                    case IROp::Divide: {
+                        llvm::Value* lhs = requireType(
                             requireValue(values, instruction.args.at(0)),
-                            requireValue(values, instruction.args.at(1)),
-                            instruction.dst
+                            llvm::Type::getInt32Ty(context),
+                            "arithmetic operand"
                         );
-                        break;
-                    case IROp::Divide:
-                        values[instruction.dst] = builder.CreateSDiv(
-                            requireValue(values, instruction.args.at(0)),
+                        llvm::Value* rhs = requireType(
                             requireValue(values, instruction.args.at(1)),
-                            instruction.dst
+                            llvm::Type::getInt32Ty(context),
+                            "arithmetic operand"
                         );
+                        if (instruction.type != Type::Int) {
+                            throw std::runtime_error("LLVM backend error: arithmetic result must be int");
+                        }
+                        llvm::Value* result = nullptr;
+                        if (instruction.op == IROp::Add) {
+                            result = builder.CreateAdd(lhs, rhs, instruction.dst);
+                        } else if (instruction.op == IROp::Subtract) {
+                            result = builder.CreateSub(lhs, rhs, instruction.dst);
+                        } else if (instruction.op == IROp::Multiply) {
+                            result = builder.CreateMul(lhs, rhs, instruction.dst);
+                        } else {
+                            result = builder.CreateSDiv(lhs, rhs, instruction.dst);
+                        }
+                        values[instruction.dst] = result;
                         break;
+                    }
                     case IROp::Less:
                     case IROp::LessEqual:
                     case IROp::Greater:
                     case IROp::GreaterEqual:
                     case IROp::Equal:
                     case IROp::NotEqual: {
+                        llvm::Value* lhs = requireValue(values, instruction.args.at(0));
+                        llvm::Value* rhs = requireValue(values, instruction.args.at(1));
+                        if (lhs->getType() != rhs->getType() ||
+                            !lhs->getType()->isIntegerTy() ||
+                            instruction.type != Type::Bool) {
+                            throw std::runtime_error("LLVM backend error: comparison operand or result types are invalid");
+                        }
                         llvm::CmpInst::Predicate predicate = llvm::CmpInst::ICMP_EQ;
                         switch (instruction.op) {
                             case IROp::Less: predicate = llvm::CmpInst::ICMP_SLT; break;
@@ -276,21 +428,27 @@ ModuleState buildModule(const IRProgram& program) {
                         }
                         values[instruction.dst] = builder.CreateICmp(
                             predicate,
-                            requireValue(values, instruction.args.at(0)),
-                            requireValue(values, instruction.args.at(1)),
+                            lhs,
+                            rhs,
                             instruction.dst
                         );
                         break;
                     }
                     case IROp::Negate:
+                        if (instruction.type != Type::Int) {
+                            throw std::runtime_error("LLVM backend error: negation requires int type");
+                        }
                         values[instruction.dst] = builder.CreateNeg(
-                            requireValue(values, instruction.args.at(0)),
+                            requireType(requireValue(values, instruction.args.at(0)), llvm::Type::getInt32Ty(context), "negation operand"),
                             instruction.dst
                         );
                         break;
                     case IROp::Not:
+                        if (instruction.type != Type::Bool) {
+                            throw std::runtime_error("LLVM backend error: logical not requires bool type");
+                        }
                         values[instruction.dst] = builder.CreateNot(
-                            requireValue(values, instruction.args.at(0)),
+                            requireType(requireValue(values, instruction.args.at(0)), llvm::Type::getInt1Ty(context), "logical not operand"),
                             instruction.dst
                         );
                         break;
@@ -305,6 +463,21 @@ ModuleState buildModule(const IRProgram& program) {
                         arguments.reserve(instruction.args.size());
                         for (const std::string& name : instruction.args) {
                             arguments.push_back(requireValue(values, name));
+                        }
+                        if (arguments.size() != callee->second->arg_size()) {
+                            throw std::runtime_error(
+                                "LLVM backend error: wrong argument count for function '" + instruction.callee + "'"
+                            );
+                        }
+                        auto expectedArgument = callee->second->arg_begin();
+                        for (llvm::Value* value : arguments) {
+                            requireType(value, expectedArgument->getType(), "function argument");
+                            ++expectedArgument;
+                        }
+                        if (llvmType(context, instruction.type) != callee->second->getReturnType()) {
+                            throw std::runtime_error(
+                                "LLVM backend error: call result type does not match function '" + instruction.callee + "'"
+                            );
                         }
                         llvm::CallInst* call = builder.CreateCall(
                             callee->second,
@@ -335,7 +508,11 @@ ModuleState buildModule(const IRProgram& program) {
                             );
                         }
                         builder.CreateCondBr(
-                            requireValue(values, instruction.args.at(0)),
+                            requireType(
+                                requireValue(values, instruction.args.at(0)),
+                                llvm::Type::getInt1Ty(context),
+                                "branch condition"
+                            ),
                             trueBlock->second,
                             falseBlock->second
                         );
@@ -343,9 +520,17 @@ ModuleState buildModule(const IRProgram& program) {
                     }
                     case IROp::Return:
                         if (instruction.args.empty()) {
+                            if (llvmFunction->getReturnType() != llvm::Type::getVoidTy(context)) {
+                                throw std::runtime_error("LLVM backend error: non-void function has a valueless return");
+                            }
                             builder.CreateRetVoid();
                         } else {
-                            builder.CreateRet(requireValue(values, instruction.args[0]));
+                            llvm::Value* value = requireType(
+                                requireValue(values, instruction.args[0]),
+                                llvmFunction->getReturnType(),
+                                "return value"
+                            );
+                            builder.CreateRet(value);
                         }
                         break;
                 }
