@@ -8,6 +8,7 @@ void SemanticAnalyser::analyze(ProgramNode& root) {
     _symbols = SymbolTable{};
     _currentReturnType = Type::Void;
     _lastType = Type::Unknown;
+    _loopDepth = 0;
 
     registerFunctions(root);
     validateMainFunction();
@@ -262,7 +263,29 @@ void SemanticAnalyser::visit(WhileStatementNode& node) {
         semanticError(node, "'while' condition must have type bool");
     }
 
+    ++_loopDepth;
     node.body->accept(*this);
+    --_loopDepth;
+}
+
+void SemanticAnalyser::visit(ForStatementNode& node) {
+    _symbols.enterScope();
+    if (node.initialiser) node.initialiser->accept(*this);
+    if (node.condition && evaluate(*node.condition) != Type::Bool)
+        semanticError(node, "'for' condition must have type bool");
+    ++_loopDepth;
+    node.body->accept(*this);
+    --_loopDepth;
+    if (node.update) node.update->accept(*this);
+    _symbols.exitScope();
+}
+
+void SemanticAnalyser::visit(BreakStatementNode& node) {
+    if (_loopDepth == 0) semanticError(node, "'break' is only valid inside a loop");
+}
+
+void SemanticAnalyser::visit(ContinueStatementNode& node) {
+    if (_loopDepth == 0) semanticError(node, "'continue' is only valid inside a loop");
 }
 
 void SemanticAnalyser::visit(ExpressionStatementNode& node) {
@@ -396,6 +419,13 @@ void SemanticAnalyser::visit(BinaryExpressionNode& node) {
                 );
             }
 
+            _lastType = Type::Bool;
+            return;
+        case BinaryOp::LogicalAnd:
+        case BinaryOp::LogicalOr:
+        case BinaryOp::Xor:
+            if (leftType != Type::Bool || rightType != Type::Bool)
+                semanticError(node, "logical operators require bool operands");
             _lastType = Type::Bool;
             return;
     }

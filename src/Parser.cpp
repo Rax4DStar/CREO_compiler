@@ -34,6 +34,9 @@ BinaryOp Parser::toBinaryOp(const Token& token) const{
         case TokenType::GreaterEqual: return BinaryOp::GreaterEqual;
         case TokenType::DoubleEquals: return BinaryOp::Equal;
         case TokenType::NotEqual: return BinaryOp::NotEqual;
+        case TokenType::AndAnd: return BinaryOp::LogicalAnd;
+        case TokenType::OrOr: return BinaryOp::LogicalOr;
+        case TokenType::Caret: return BinaryOp::Xor;
         default:
             error(token, "Invalid binary operator");
     }
@@ -70,6 +73,20 @@ std::unique_ptr<StatementNode> Parser::parseStatement(){
             return parseIfStatement();
         case TokenType::While:
             return parseWhileStatement();
+        case TokenType::For:
+            return parseForStatement();
+        case TokenType::Break: {
+            const Token& token = advance();
+            auto node = createNode<BreakStatementNode>(token);
+            expect(TokenType::SemiColon, "Expected ';' after break");
+            return node;
+        }
+        case TokenType::Continue: {
+            const Token& token = advance();
+            auto node = createNode<ContinueStatementNode>(token);
+            expect(TokenType::SemiColon, "Expected ';' after continue");
+            return node;
+        }
         case TokenType::Return:
             return parseReturnStatement();
         case TokenType::Identifier:
@@ -234,6 +251,50 @@ Parser::parseWhileStatement() {
     return node;
 }
 
+std::unique_ptr<ForStatementNode> Parser::parseForStatement() {
+    const Token& token = expect(TokenType::For, "Expected 'for'");
+    auto node = createNode<ForStatementNode>(token);
+    expect(TokenType::OpenParen, "Expected '(' after 'for'");
+    if (check(TokenType::Let)) {
+        node->initialiser = parseLetStatement();
+    } else if (!check(TokenType::SemiColon)) {
+        if (check(TokenType::Identifier) && peekNext().type == TokenType::Equals) {
+            auto assignment = std::make_unique<AssignmentNode>();
+            assignment->line = peek().line; assignment->column = peek().column;
+            assignment->identifier = std::string(advance().lexeme);
+            advance();
+            assignment->expression = parseExpression();
+            node->initialiser = std::move(assignment);
+        } else {
+            auto expression = std::make_unique<ExpressionStatementNode>();
+            expression->expression = parseExpression();
+            node->initialiser = std::move(expression);
+        }
+        expect(TokenType::SemiColon, "Expected ';' after for initializer");
+    } else {
+        advance();
+    }
+    if (!check(TokenType::SemiColon)) node->condition = parseExpression();
+    expect(TokenType::SemiColon, "Expected ';' after for condition");
+    if (!check(TokenType::CloseParen)) {
+        if (check(TokenType::Identifier) && peekNext().type == TokenType::Equals) {
+            auto assignment = std::make_unique<AssignmentNode>();
+            assignment->line = peek().line; assignment->column = peek().column;
+            assignment->identifier = std::string(advance().lexeme);
+            advance();
+            assignment->expression = parseExpression();
+            node->update = std::move(assignment);
+        } else {
+            auto expression = std::make_unique<ExpressionStatementNode>();
+            expression->expression = parseExpression();
+            node->update = std::move(expression);
+        }
+    }
+    expect(TokenType::CloseParen, "Expected ')' after for clauses");
+    node->body = parseBlock();
+    return node;
+}
+
 std::unique_ptr<ExpressionNode>
 Parser::parseBinaryExpression(
     std::unique_ptr<ExpressionNode> (Parser::*nextLevel)(),
@@ -264,7 +325,17 @@ Parser::parseBinaryExpression(
 }
 
 std::unique_ptr<ExpressionNode> Parser::parseExpression() {
-    return parseEquality();
+    return parseLogicalOr();
+}
+
+std::unique_ptr<ExpressionNode> Parser::parseLogicalOr() {
+    return parseBinaryExpression(&Parser::parseXor, {TokenType::OrOr});
+}
+std::unique_ptr<ExpressionNode> Parser::parseLogicalAnd() {
+    return parseBinaryExpression(&Parser::parseEquality, {TokenType::AndAnd});
+}
+std::unique_ptr<ExpressionNode> Parser::parseXor() {
+    return parseBinaryExpression(&Parser::parseLogicalAnd, {TokenType::Caret});
 }
 
 std::unique_ptr<ExpressionNode> Parser::parseEquality() {

@@ -104,6 +104,7 @@ class Parser{
     std::unique_ptr<LetStatementNode> parseLetStatement();
     std::unique_ptr<IfStatementNode> parseIfStatement();
     std::unique_ptr<WhileStatementNode> parseWhileStatement();
+    std::unique_ptr<ForStatementNode> parseForStatement();
     std::unique_ptr<ReturnStatementNode> parseReturnStatement();
     std::unique_ptr<BlockNode> parseBlock();
     std::unique_ptr<StatementNode> parseAssignment();
@@ -111,6 +112,9 @@ class Parser{
 
     std::unique_ptr<ExpressionNode> parseExpression();
     std::unique_ptr<ExpressionNode> parseEquality();
+    std::unique_ptr<ExpressionNode> parseLogicalOr();
+    std::unique_ptr<ExpressionNode> parseLogicalAnd();
+    std::unique_ptr<ExpressionNode> parseXor();
     std::unique_ptr<ExpressionNode> parseComparison();
     std::unique_ptr<ExpressionNode> parseAdditive();
     std::unique_ptr<ExpressionNode> parseMultiplicative();

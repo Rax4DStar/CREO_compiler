@@ -117,4 +117,16 @@ if(BUILD_TESTING)
             28
             "28\n-7\n0"
     )
+
+    add_test(
+        NAME backend_llvm_logic_and_for_loop_control
+        COMMAND
+            bash
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_backend_smoke_test.sh
+            $<TARGET_FILE:creo_compiler>
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/test-logic-loops.creo
+            ${CMAKE_CURRENT_BINARY_DIR}/backend-logic-loops
+            ${CREO_NATIVE_LINKER}
+            9
+    )
 endif()

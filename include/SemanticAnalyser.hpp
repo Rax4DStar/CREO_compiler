@@ -25,12 +25,16 @@ public:
     void visit(AssignmentNode& node) override;
     void visit(WhileStatementNode& node) override;
     void visit(IfStatementNode& node) override;
+    void visit(ForStatementNode& node) override;
+    void visit(BreakStatementNode& node) override;
+    void visit(ContinueStatementNode& node) override;
     void visit(ProgramNode& node) override;
 
 private:
     SymbolTable _symbols;
     Type _currentReturnType{Type::Void};
     Type _lastType{Type::Unknown};
+    int _loopDepth{0};
 
     void registerFunctions(ProgramNode& root);
     void validateMainFunction() const;

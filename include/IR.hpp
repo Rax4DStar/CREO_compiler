@@ -26,6 +26,7 @@ enum class IROp {
 
     Negate,
     Not,
+    Xor,
 
     Call,
 
@@ -100,6 +101,7 @@ struct IRProgram {
 
         case IROp::Negate:       return "negate";
         case IROp::Not:          return "not";
+        case IROp::Xor:          return "xor";
 
         case IROp::Call:         return "call";
 

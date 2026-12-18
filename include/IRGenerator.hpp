@@ -43,6 +43,8 @@ private:
     std::vector<std::unordered_map<std::string, VariableInfo>> _scopes;
     std::unordered_map<std::string, int> _storageNameCounts;
     std::unordered_set<std::string> _blockNames;
+    struct LoopTargets { std::string breakTarget; std::string continueTarget; };
+    std::vector<LoopTargets> _loopTargets;
 
     int _temporaryCounter{0};
     int _labelCounter{0};
@@ -83,6 +85,7 @@ private:
     void emitAssignment(AssignmentNode& node);
     void emitIfStatement(IfStatementNode& node);
     void emitWhileStatement(WhileStatementNode& node);
+    void emitForStatement(ForStatementNode& node);
     void emitReturnStatement(ReturnStatementNode& node);
     void emitExpressionStatement(ExpressionStatementNode& node);
 

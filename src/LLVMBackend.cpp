@@ -124,6 +124,7 @@ void validateInstructionShape(const IRInstruction& instruction) {
         case IROp::GreaterEqual:
         case IROp::Equal:
         case IROp::NotEqual:
+        case IROp::Xor:
             requireDestination();
             requireCount(2);
             return;
@@ -451,6 +452,15 @@ ModuleState buildModule(const IRProgram& program) {
                             requireType(requireValue(values, instruction.args.at(0)), llvm::Type::getInt1Ty(context), "logical not operand"),
                             instruction.dst
                         );
+                        break;
+                    case IROp::Xor:
+                        if (instruction.type != Type::Bool) {
+                            throw std::runtime_error("LLVM backend error: xor requires bool type");
+                        }
+                        values[instruction.dst] = builder.CreateXor(
+                            requireType(requireValue(values, instruction.args.at(0)), llvm::Type::getInt1Ty(context), "xor operand"),
+                            requireType(requireValue(values, instruction.args.at(1)), llvm::Type::getInt1Ty(context), "xor operand"),
+                            instruction.dst);
                         break;
                     case IROp::Call: {
                         const auto callee = functions.find(instruction.callee);

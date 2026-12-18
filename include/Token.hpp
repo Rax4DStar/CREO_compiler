@@ -12,6 +12,9 @@ enum class TokenType{
     VoidType,
 
     While,
+    For,
+    Break,
+    Continue,
     If,
     Else,
     Return,
@@ -23,6 +26,9 @@ enum class TokenType{
     Equals,
     DoubleEquals,
     NotEqual,
+    AndAnd,
+    OrOr,
+    Caret,
 
     Plus,
     Minus,
@@ -65,6 +71,9 @@ struct Token{
         case TokenType::VoidType: return "VOID_TYPE";
 
         case TokenType::While: return "WHILE";
+        case TokenType::For: return "FOR";
+        case TokenType::Break: return "BREAK";
+        case TokenType::Continue: return "CONTINUE";
         case TokenType::If: return "IF";
         case TokenType::Else: return "ELSE";
         case TokenType::Return: return "RETURN";
@@ -76,6 +85,9 @@ struct Token{
         case TokenType::Equals: return "EQUALS";
         case TokenType::DoubleEquals: return "DOUBLE_EQUALS";
         case TokenType::NotEqual: return "NOT_EQUAL";
+        case TokenType::AndAnd: return "AND_AND";
+        case TokenType::OrOr: return "OR_OR";
+        case TokenType::Caret: return "CARET";
 
         case TokenType::Plus: return "PLUS";
         case TokenType::Minus: return "MINUS";

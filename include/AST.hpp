@@ -22,6 +22,9 @@ struct ExpressionStatementNode;
 struct AssignmentNode;
 struct WhileStatementNode;
 struct IfStatementNode;
+struct ForStatementNode;
+struct BreakStatementNode;
+struct ContinueStatementNode;
 struct ProgramNode;
 
 class ASTVisitor{
@@ -43,6 +46,9 @@ class ASTVisitor{
         virtual void visit(AssignmentNode&) = 0;
         virtual void visit(WhileStatementNode&) = 0;
         virtual void visit(IfStatementNode&) = 0;
+        virtual void visit(ForStatementNode&) = 0;
+        virtual void visit(BreakStatementNode&) = 0;
+        virtual void visit(ContinueStatementNode&) = 0;
         virtual void visit(ProgramNode&) = 0;
 };
 
@@ -138,6 +144,16 @@ struct IfStatementNode : Visitable<IfStatementNode, StatementNode> {
     std::unique_ptr<BlockNode> thenBranch;
     std::unique_ptr<BlockNode> elseBranch;
 };
+
+struct ForStatementNode : Visitable<ForStatementNode, StatementNode> {
+    std::unique_ptr<StatementNode> initialiser;
+    std::unique_ptr<ExpressionNode> condition;
+    std::unique_ptr<StatementNode> update;
+    std::unique_ptr<BlockNode> body;
+};
+
+struct BreakStatementNode : Visitable<BreakStatementNode, StatementNode> {};
+struct ContinueStatementNode : Visitable<ContinueStatementNode, StatementNode> {};
 
 struct ProgramNode : Visitable<ProgramNode, ASTNode> {
     std::vector<std::unique_ptr<StatementNode>> nodes;

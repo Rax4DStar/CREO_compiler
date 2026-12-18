@@ -72,6 +72,9 @@ TokenType Lexer::classifyKeyword(std::string_view text) noexcept{
      if (text == "void")   return TokenType::VoidType;
      
      if (text == "while")  return TokenType::While;
+     if (text == "for")    return TokenType::For;
+     if (text == "break")  return TokenType::Break;
+     if (text == "continue") return TokenType::Continue;
      if (text == "if")     return TokenType::If;
      if (text == "else")   return TokenType::Else;
      if (text == "return") return TokenType::Return;
@@ -132,6 +135,20 @@ std::vector<Token> Lexer::tokenise(){
                     startLine,
                     startColumn                   
                 ));
+                break;
+
+            case '&':
+                if (!match('&')) throw std::runtime_error("Expected '&&'");
+                tokens.push_back(makeToken(TokenType::AndAnd, startPos, startLine, startColumn));
+                break;
+
+            case '|':
+                if (!match('|')) throw std::runtime_error("Expected '||'");
+                tokens.push_back(makeToken(TokenType::OrOr, startPos, startLine, startColumn));
+                break;
+
+            case '^':
+                tokens.push_back(makeToken(TokenType::Caret, startPos, startLine, startColumn));
                 break;
             
             case '<':

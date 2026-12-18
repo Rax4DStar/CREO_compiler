@@ -39,6 +39,7 @@ void dumpIRInstruction(std::ostream& os, const IRInstruction& instruction) {
         case IROp::GreaterEqual:
         case IROp::Equal:
         case IROp::NotEqual:
+        case IROp::Xor:
             os << "  " << instruction.dst
                << " = " << toString(instruction.op)
                << " " << instruction.args.at(0)

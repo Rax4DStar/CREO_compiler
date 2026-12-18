@@ -11,6 +11,7 @@ void IRGenerator::reset() {
     _scopes.clear();
     _storageNameCounts.clear();
     _blockNames.clear();
+    _loopTargets.clear();
     _temporaryCounter = 0;
     _labelCounter = 0;
 }
@@ -265,6 +266,21 @@ void IRGenerator::emitStatement(StatementNode& node) {
         return;
     }
 
+    if (auto* forStatement = dynamic_cast<ForStatementNode*>(&node)) {
+        emitForStatement(*forStatement);
+        return;
+    }
+    if (dynamic_cast<BreakStatementNode*>(&node)) {
+        if (_loopTargets.empty()) throw std::runtime_error("IR error: break outside loop");
+        emit(IRInstruction{.op = IROp::Jump, .target = _loopTargets.back().breakTarget});
+        return;
+    }
+    if (dynamic_cast<ContinueStatementNode*>(&node)) {
+        if (_loopTargets.empty()) throw std::runtime_error("IR error: continue outside loop");
+        emit(IRInstruction{.op = IROp::Jump, .target = _loopTargets.back().continueTarget});
+        return;
+    }
+
     if (auto* returnStatement =
             dynamic_cast<ReturnStatementNode*>(&node)) {
         emitReturnStatement(*returnStatement);
@@ -374,7 +390,9 @@ void IRGenerator::emitWhileStatement(WhileStatementNode& node) {
         .falseTarget = endLabel
     });
     startBlock(bodyLabel);
+    _loopTargets.push_back({endLabel, conditionLabel});
     emitBlock(*node.body);
+    _loopTargets.pop_back();
 
     if (!currentBlockTerminated()) {
         emit(IRInstruction{
@@ -383,6 +401,33 @@ void IRGenerator::emitWhileStatement(WhileStatementNode& node) {
         });
     }
     startBlock(endLabel);
+}
+
+void IRGenerator::emitForStatement(ForStatementNode& node) {
+    enterScope();
+    if (node.initialiser) emitStatement(*node.initialiser);
+    const std::string conditionLabel = newLabel("for_cond");
+    const std::string bodyLabel = newLabel("for_body");
+    const std::string updateLabel = newLabel("for_update");
+    const std::string endLabel = newLabel("for_end");
+    if (!currentBlockTerminated()) emit(IRInstruction{.op = IROp::Jump, .target = conditionLabel});
+    startBlock(conditionLabel);
+    if (node.condition) {
+        IRValue condition = emitExpression(*node.condition);
+        emit(IRInstruction{.op = IROp::Branch, .args = {condition.name}, .trueTarget = bodyLabel, .falseTarget = endLabel});
+    } else {
+        emit(IRInstruction{.op = IROp::Jump, .target = bodyLabel});
+    }
+    startBlock(bodyLabel);
+    _loopTargets.push_back({endLabel, updateLabel});
+    emitBlock(*node.body);
+    _loopTargets.pop_back();
+    if (!currentBlockTerminated()) emit(IRInstruction{.op = IROp::Jump, .target = updateLabel});
+    startBlock(updateLabel);
+    if (node.update) emitStatement(*node.update);
+    if (!currentBlockTerminated()) emit(IRInstruction{.op = IROp::Jump, .target = conditionLabel});
+    startBlock(endLabel);
+    exitScope();
 }
 void IRGenerator::emitReturnStatement(
     ReturnStatementNode& node
@@ -483,6 +528,29 @@ IRGenerator::IRValue IRGenerator::emitIdentifier(
 IRGenerator::IRValue IRGenerator::emitBinaryExpression(
     BinaryExpressionNode& node
 ) {
+    if (node.oper == BinaryOp::LogicalAnd || node.oper == BinaryOp::LogicalOr) {
+        IRValue left = emitExpression(*node.left);
+        const std::string storage = "$logic" + std::to_string(_temporaryCounter++);
+        _currentFunction->locals.push_back(IRLocal{storage, Type::Bool});
+        const std::string rhsLabel = newLabel("logic_rhs");
+        const std::string shortLabel = newLabel("logic_short");
+        const std::string endLabel = newLabel("logic_end");
+        const bool isAnd = node.oper == BinaryOp::LogicalAnd;
+        emit(IRInstruction{.op = IROp::Branch, .args = {left.name}, .trueTarget = isAnd ? rhsLabel : shortLabel, .falseTarget = isAnd ? shortLabel : rhsLabel});
+        startBlock(shortLabel);
+        const std::string shortValue = newTemporary();
+        emit(IRInstruction{.op = IROp::ConstBool, .type = Type::Bool, .dst = shortValue, .boolValue = !isAnd});
+        emit(IRInstruction{.op = IROp::Store, .args = {shortValue, storage}});
+        emit(IRInstruction{.op = IROp::Jump, .target = endLabel});
+        startBlock(rhsLabel);
+        IRValue right = emitExpression(*node.right);
+        emit(IRInstruction{.op = IROp::Store, .args = {right.name, storage}});
+        emit(IRInstruction{.op = IROp::Jump, .target = endLabel});
+        startBlock(endLabel);
+        const std::string result = newTemporary();
+        emit(IRInstruction{.op = IROp::Load, .type = Type::Bool, .dst = result, .args = {storage}});
+        return IRValue{result, Type::Bool};
+    }
     IRValue left = emitExpression(*node.left);
     IRValue right = emitExpression(*node.right);
 
@@ -566,6 +634,9 @@ IROp IRGenerator::binaryOpToIROp(BinaryOp op) const {
 
         case BinaryOp::Equal: return IROp::Equal;
         case BinaryOp::NotEqual: return IROp::NotEqual;
+        case BinaryOp::Xor: return IROp::Xor;
+        case BinaryOp::LogicalAnd:
+        case BinaryOp::LogicalOr: break;
     }
     throw std::runtime_error(
         "IR internal error: unsupported binary operator"
@@ -596,6 +667,9 @@ Type IRGenerator::binaryResultType(BinaryOp op) const {
         case BinaryOp::GreaterEqual:
         case BinaryOp::Equal:
         case BinaryOp::NotEqual:
+        case BinaryOp::Xor:
+        case BinaryOp::LogicalAnd:
+        case BinaryOp::LogicalOr:
             return Type::Bool;
     }
     throw std::runtime_error(

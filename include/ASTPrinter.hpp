@@ -175,6 +175,18 @@ public:
         });
     }
 
+    void visit(ForStatementNode& node) override {
+        line("For");
+        withIndent([&] {
+            if (node.initialiser) node.initialiser->accept(*this);
+            if (node.condition) node.condition->accept(*this);
+            if (node.update) node.update->accept(*this);
+            node.body->accept(*this);
+        });
+    }
+    void visit(BreakStatementNode&) override { line("Break"); }
+    void visit(ContinueStatementNode&) override { line("Continue"); }
+
     void visit(ProgramNode& node) override {
         line("Program");
 

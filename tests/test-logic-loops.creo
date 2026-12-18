@@ -1,0 +1,25 @@
+fn side_effect(): bool {
+    out(99);
+    return true;
+}
+
+fn main(): int {
+    let total: int = 0;
+    false && side_effect();
+    true || side_effect();
+
+    for (let i: int = 0; i < 8; i = i + 1) {
+        if (i == 2) {
+            continue;
+        }
+        if (i == 5) {
+            break;
+        }
+        total = total + i;
+    }
+
+    if (true && !false && (true ^ false)) {
+        total = total + 1;
+    }
+    return total;
+}

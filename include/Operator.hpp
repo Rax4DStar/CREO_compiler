@@ -13,7 +13,10 @@ enum class BinaryOp{
     Greater,
     GreaterEqual,
     Equal,
-    NotEqual
+    NotEqual,
+    LogicalAnd,
+    LogicalOr,
+    Xor
 };
 
 enum class UnaryOp{
@@ -33,6 +36,9 @@ enum class UnaryOp{
         case BinaryOp::GreaterEqual: return ">=";
         case BinaryOp::Equal: return "==";
         case BinaryOp::NotEqual: return "!=";
+        case BinaryOp::LogicalAnd: return "&&";
+        case BinaryOp::LogicalOr: return "||";
+        case BinaryOp::Xor: return "^";
     }
     return "?";
 }
