@@ -8,6 +8,7 @@
 #include "Type.hpp"
 
 struct IntLiteralNode;
+struct FloatLiteralNode;
 struct BoolLiteralNode;
 struct IdentifierNode;
 struct BinaryExpressionNode;
@@ -32,6 +33,7 @@ class ASTVisitor{
         virtual ~ASTVisitor() = default;
 
         virtual void visit(IntLiteralNode&) = 0;
+        virtual void visit(FloatLiteralNode&) = 0;
         virtual void visit(BoolLiteralNode&) = 0;
         virtual void visit(IdentifierNode&) = 0;
         virtual void visit(BinaryExpressionNode&) = 0;
@@ -73,6 +75,10 @@ struct Visitable : Base {
 
 struct IntLiteralNode : Visitable<IntLiteralNode, ExpressionNode> {
     int value{};
+};
+
+struct FloatLiteralNode : Visitable<FloatLiteralNode, ExpressionNode> {
+    double value{};
 };
 
 struct BoolLiteralNode : Visitable<BoolLiteralNode, ExpressionNode> {

@@ -275,7 +275,7 @@ void rejectsNonBooleanWhileCondition() {
 void rejectsArithmeticOnBooleanOperands() {
     expectInvalid(R"(
         fn main(): int { return 1 + true; }
-    )", "arithmetic operators require int operands");
+    )", "arithmetic operands must have the same numeric type");
 }
 
 void rejectsEqualityBetweenDifferentTypes() {

@@ -11,6 +11,7 @@ public:
     void analyze(ProgramNode& root);
 
     void visit(IntLiteralNode& node) override;
+    void visit(FloatLiteralNode& node) override;
     void visit(BoolLiteralNode& node) override;
     void visit(IdentifierNode& node) override;
     void visit(BinaryExpressionNode& node) override;

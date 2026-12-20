@@ -346,6 +346,10 @@ void SemanticAnalyser::visit(IntLiteralNode&) {
     _lastType = Type::Int;
 }
 
+void SemanticAnalyser::visit(FloatLiteralNode&) {
+    _lastType = Type::Float;
+}
+
 void SemanticAnalyser::visit(BoolLiteralNode&) {
     _lastType = Type::Bool;
 }
@@ -355,10 +359,10 @@ void SemanticAnalyser::visit(UnaryExpressionNode& node) {
 
     switch (node.oper) {
         case UnaryOp::Negate:
-            if (operandType != Type::Int) {
-                semanticError(node, "unary '-' requires an int operand");
+            if (operandType != Type::Int && operandType != Type::Float) {
+                semanticError(node, "unary '-' requires a numeric operand");
             }
-            _lastType = Type::Int;
+            _lastType = operandType;
             return;
 
         case UnaryOp::Not:
@@ -381,23 +385,23 @@ void SemanticAnalyser::visit(BinaryExpressionNode& node) {
         case BinaryOp::Subtract:
         case BinaryOp::Multiply:
         case BinaryOp::Divide:
-            if (leftType != Type::Int || rightType != Type::Int) {
+            if ((leftType != Type::Int && leftType != Type::Float) || rightType != leftType) {
                 semanticError(
                     node,
-                    "arithmetic operators require int operands"
+                    "arithmetic operands must have the same numeric type"
                 );
             }
-            _lastType = Type::Int;
+            _lastType = leftType;
             return;
 
         case BinaryOp::Less:
         case BinaryOp::LessEqual:
         case BinaryOp::Greater:
         case BinaryOp::GreaterEqual:
-            if (leftType != Type::Int || rightType != Type::Int) {
+            if ((leftType != Type::Int && leftType != Type::Float) || rightType != leftType) {
                 semanticError(
                     node,
-                    "ordering operators require int operands"
+                    "ordering operands must have the same numeric type"
                 );
             }
             _lastType = Type::Bool;

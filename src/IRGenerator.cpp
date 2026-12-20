@@ -455,6 +455,9 @@ IRGenerator::IRValue IRGenerator::emitExpression(
     if (auto* integer = dynamic_cast<IntLiteralNode*>(&node)) {
         return emitIntLiteral(*integer);
     }
+    if (auto* floating = dynamic_cast<FloatLiteralNode*>(&node)) {
+        return emitFloatLiteral(*floating);
+    }
     if (auto* boolean = dynamic_cast<BoolLiteralNode*>(&node)) {
         return emitBoolLiteral(*boolean);
     }
@@ -490,6 +493,13 @@ IRGenerator::IRValue IRGenerator::emitIntLiteral(
         .name = destination,
         .type = Type::Int
     };
+}
+
+IRGenerator::IRValue IRGenerator::emitFloatLiteral(FloatLiteralNode& node) {
+    const std::string destination = newTemporary();
+    emit(IRInstruction{.op = IROp::ConstFloat, .type = Type::Float,
+                       .dst = destination, .floatValue = node.value});
+    return IRValue{destination, Type::Float};
 }
 
 IRGenerator::IRValue IRGenerator::emitBoolLiteral(
@@ -555,7 +565,7 @@ IRGenerator::IRValue IRGenerator::emitBinaryExpression(
     IRValue right = emitExpression(*node.right);
 
     const std::string destination = newTemporary();
-    const Type resultType = binaryResultType(node.oper);
+    const Type resultType = binaryResultType(node.oper, left.type);
 
     emit(IRInstruction{
         .op = binaryOpToIROp(node.oper),
@@ -654,13 +664,13 @@ IROp IRGenerator::unaryOpToIROp(UnaryOp op) const {
     );
 }
 
-Type IRGenerator::binaryResultType(BinaryOp op) const {
+Type IRGenerator::binaryResultType(BinaryOp op, Type operandType) const {
     switch (op) {
         case BinaryOp::Add:
         case BinaryOp::Subtract:
         case BinaryOp::Multiply:
         case BinaryOp::Divide:
-            return Type::Int;
+            return operandType;
         case BinaryOp::Less:
         case BinaryOp::LessEqual:
         case BinaryOp::Greater:

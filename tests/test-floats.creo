@@ -1,0 +1,14 @@
+fn main(): int {
+    let base: float = 1.25;
+    let scaled: float = base * 2.0;
+    let offset: float = scaled + 0.5;
+    let negative: float = -offset;
+
+    if (offset == 3.0 && negative < 0.0) {
+        out(1);
+    }
+    if (1e1 / 2.0 == 5.0) {
+        out(2);
+    }
+    return 0;
+}

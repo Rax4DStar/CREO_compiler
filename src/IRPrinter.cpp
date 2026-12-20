@@ -11,6 +11,10 @@ void dumpIRInstruction(std::ostream& os, const IRInstruction& instruction) {
                << " = const_int " << instruction.intValue << '\n';
             return;
 
+        case IROp::ConstFloat:
+            os << "  " << instruction.dst << " = const_float " << instruction.floatValue << '\n';
+            return;
+
         case IROp::ConstBool:
             os << "  " << instruction.dst
                << " = const_bool "

@@ -68,6 +68,7 @@ TokenType Lexer::classifyKeyword(std::string_view text) noexcept{
      if (text == "fn")     return TokenType::Fn;
      
      if (text == "int")    return TokenType::IntType;
+     if (text == "float")  return TokenType::FloatType;
      if (text == "bool")   return TokenType::BoolType;
      if (text == "void")   return TokenType::VoidType;
      
@@ -104,8 +105,27 @@ std::vector<Token> Lexer::tokenise(){
             while(isDigit(peek())){
                 advance();
             }
+            bool isFloat = false;
+            if (peek() == '.' && isDigit(_pos + 1 < _source.size() ? _source[_pos + 1] : '\0')) {
+                isFloat = true;
+                advance();
+                while (isDigit(peek())) advance();
+                if (peek() == 'e' || peek() == 'E') {
+                    isFloat = true;
+                    advance();
+                    if (peek() == '+' || peek() == '-') advance();
+                    if (!isDigit(peek())) throw std::runtime_error("Malformed floating-point exponent");
+                    while (isDigit(peek())) advance();
+                }
+            } else if (peek() == 'e' || peek() == 'E') {
+                isFloat = true;
+                advance();
+                if (peek() == '+' || peek() == '-') advance();
+                if (!isDigit(peek())) throw std::runtime_error("Malformed floating-point exponent");
+                while (isDigit(peek())) advance();
+            }
             tokens.push_back(makeToken(
-                TokenType::IntLiteral,
+                isFloat ? TokenType::FloatLiteral : TokenType::IntLiteral,
                 startPos,
                 startLine,
                 startColumn

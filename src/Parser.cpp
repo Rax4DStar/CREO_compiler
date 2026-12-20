@@ -10,6 +10,9 @@ Type Parser::parseType(){
         case TokenType::IntType:
             advance();
             return Type::Int;
+        case TokenType::FloatType:
+            advance();
+            return Type::Float;
         case TokenType::BoolType:
             advance();
             return Type::Bool;
@@ -400,6 +403,17 @@ std::unique_ptr<ExpressionNode> Parser::parsePrimary() {
     const Token& token = advance();
 
     switch (token.type) {
+        case TokenType::FloatLiteral: {
+            double value{};
+            const char* begin = token.lexeme.data();
+            const char* end = begin + token.lexeme.size();
+            const auto [ptr, errorCode] = std::from_chars(begin, end, value);
+            if (errorCode != std::errc{} || ptr != end)
+                error(token, "Invalid floating-point literal");
+            auto number = createNode<FloatLiteralNode>(token);
+            number->value = value;
+            return number;
+        }
         case TokenType::Identifier: {
             if (match(TokenType::OpenParen)) {
                 auto call = createNode<FunctionCallNode>(token);

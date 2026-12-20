@@ -8,6 +8,7 @@ enum class TokenType{
     Fn, 
 
     IntType,
+    FloatType,
     BoolType,
     VoidType,
 
@@ -21,6 +22,7 @@ enum class TokenType{
 
     Identifier,
     IntLiteral,
+    FloatLiteral,
     BoolLiteral,
 
     Equals,
@@ -67,6 +69,7 @@ struct Token{
         case TokenType::Fn: return "FN";
 
         case TokenType::IntType: return "INT_TYPE";
+        case TokenType::FloatType: return "FLOAT_TYPE";
         case TokenType::BoolType: return "BOOL_TYPE";
         case TokenType::VoidType: return "VOID_TYPE";
 
@@ -80,6 +83,7 @@ struct Token{
 
         case TokenType::Identifier: return "IDENTIFIER";
         case TokenType::IntLiteral: return "INT_LITERAL";
+        case TokenType::FloatLiteral: return "FLOAT_LITERAL";
         case TokenType::BoolLiteral: return "BOOL_LITERAL";
 
         case TokenType::Equals: return "EQUALS";

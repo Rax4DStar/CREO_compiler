@@ -20,6 +20,10 @@ public:
         line("IntLiteral " + std::to_string(node.value));
     }
 
+    void visit(FloatLiteralNode& node) override {
+        line("FloatLiteral " + std::to_string(node.value));
+    }
+
     void visit(BoolLiteralNode& node) override {
         line(
             std::string("BoolLiteral ") +

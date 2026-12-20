@@ -91,6 +91,7 @@ private:
 
     [[nodiscard]] IRValue emitExpression(ExpressionNode& node);
     [[nodiscard]] IRValue emitIntLiteral(IntLiteralNode& node);
+    [[nodiscard]] IRValue emitFloatLiteral(FloatLiteralNode& node);
     [[nodiscard]] IRValue emitBoolLiteral(BoolLiteralNode& node);
     [[nodiscard]] IRValue emitIdentifier(IdentifierNode& node);
     [[nodiscard]] IRValue emitBinaryExpression(BinaryExpressionNode& node);
@@ -100,5 +101,5 @@ private:
     
     [[nodiscard]] IROp binaryOpToIROp(BinaryOp op) const;
     [[nodiscard]] IROp unaryOpToIROp(UnaryOp op) const;
-    [[nodiscard]] Type binaryResultType(BinaryOp op) const;
+    [[nodiscard]] Type binaryResultType(BinaryOp op, Type operandType) const;
 };

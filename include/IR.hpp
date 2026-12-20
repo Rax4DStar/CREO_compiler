@@ -7,6 +7,7 @@
 
 enum class IROp {
     ConstInt,
+    ConstFloat,
     ConstBool,
 
     Load,
@@ -58,6 +59,7 @@ struct IRInstruction {
     std::string falseTarget;
 
     int intValue{};
+    double floatValue{};
     bool boolValue{};
 };
 
@@ -82,6 +84,7 @@ struct IRProgram {
 [[nodiscard]] inline const char* toString(IROp op) noexcept {
     switch (op) {
         case IROp::ConstInt:     return "const_int";
+        case IROp::ConstFloat:   return "const_float";
         case IROp::ConstBool:    return "const_bool";
 
         case IROp::Load:         return "load";

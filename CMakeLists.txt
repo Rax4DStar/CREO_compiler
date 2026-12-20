@@ -129,4 +129,17 @@ if(BUILD_TESTING)
             ${CREO_NATIVE_LINKER}
             9
     )
+
+    add_test(
+        NAME backend_llvm_floating_point
+        COMMAND
+            bash
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_backend_smoke_test.sh
+            $<TARGET_FILE:creo_compiler>
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/test-floats.creo
+            ${CMAKE_CURRENT_BINARY_DIR}/backend-floats
+            ${CREO_NATIVE_LINKER}
+            0
+            "1\n2"
+    )
 endif()

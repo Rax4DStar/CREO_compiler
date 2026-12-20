@@ -4,6 +4,7 @@
 
 enum class Type{
     Int,
+    Float,
     Bool,
     Void,
     Unknown
@@ -12,6 +13,7 @@ enum class Type{
 [[nodiscard]] inline const char* toString(Type type) noexcept{
     switch(type){
         case Type::Int: return "int";
+        case Type::Float: return "float";
         case Type::Bool: return "bool";
         case Type::Void: return "void";
         case Type::Unknown: return "unknown";

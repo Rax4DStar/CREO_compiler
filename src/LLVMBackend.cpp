@@ -34,6 +34,7 @@ struct ModuleState {
 llvm::Type* llvmType(llvm::LLVMContext& context, Type type) {
     switch (type) {
         case Type::Int: return llvm::Type::getInt32Ty(context);
+        case Type::Float: return llvm::Type::getDoubleTy(context);
         case Type::Bool: return llvm::Type::getInt1Ty(context);
         case Type::Void: return llvm::Type::getVoidTy(context);
         case Type::Unknown: break;
@@ -104,6 +105,7 @@ void validateInstructionShape(const IRInstruction& instruction) {
     switch (instruction.op) {
         case IROp::ConstInt:
         case IROp::ConstBool:
+        case IROp::ConstFloat:
             requireDestination();
             requireCount(0);
             return;
@@ -342,6 +344,13 @@ ModuleState buildModule(const IRProgram& program) {
                             true
                         );
                         break;
+                    case IROp::ConstFloat:
+                        if (instruction.type != Type::Float) {
+                            throw std::runtime_error("LLVM backend error: floating constant has a non-float type");
+                        }
+                        values[instruction.dst] = llvm::ConstantFP::get(
+                            llvm::Type::getDoubleTy(context), instruction.floatValue);
+                        break;
                     case IROp::ConstBool:
                         if (instruction.type != Type::Bool) {
                             throw std::runtime_error("LLVM backend error: boolean constant has a non-boolean type");
@@ -378,21 +387,19 @@ ModuleState buildModule(const IRProgram& program) {
                     case IROp::Subtract:
                     case IROp::Multiply:
                     case IROp::Divide: {
-                        llvm::Value* lhs = requireType(
-                            requireValue(values, instruction.args.at(0)),
-                            llvm::Type::getInt32Ty(context),
-                            "arithmetic operand"
-                        );
-                        llvm::Value* rhs = requireType(
-                            requireValue(values, instruction.args.at(1)),
-                            llvm::Type::getInt32Ty(context),
-                            "arithmetic operand"
-                        );
-                        if (instruction.type != Type::Int) {
-                            throw std::runtime_error("LLVM backend error: arithmetic result must be int");
-                        }
+                        llvm::Value* lhs = requireValue(values, instruction.args.at(0));
+                        llvm::Value* rhs = requireValue(values, instruction.args.at(1));
+                        if (instruction.type != Type::Int && instruction.type != Type::Float)
+                            throw std::runtime_error("LLVM backend error: arithmetic operand or result types are invalid");
+                        lhs = requireType(lhs, llvmType(context, instruction.type), "arithmetic operand");
+                        rhs = requireType(rhs, llvmType(context, instruction.type), "arithmetic operand");
                         llvm::Value* result = nullptr;
-                        if (instruction.op == IROp::Add) {
+                        if (instruction.type == Type::Float) {
+                            if (instruction.op == IROp::Add) result = builder.CreateFAdd(lhs, rhs, instruction.dst);
+                            else if (instruction.op == IROp::Subtract) result = builder.CreateFSub(lhs, rhs, instruction.dst);
+                            else if (instruction.op == IROp::Multiply) result = builder.CreateFMul(lhs, rhs, instruction.dst);
+                            else result = builder.CreateFDiv(lhs, rhs, instruction.dst);
+                        } else if (instruction.op == IROp::Add) {
                             result = builder.CreateAdd(lhs, rhs, instruction.dst);
                         } else if (instruction.op == IROp::Subtract) {
                             result = builder.CreateSub(lhs, rhs, instruction.dst);
@@ -413,36 +420,32 @@ ModuleState buildModule(const IRProgram& program) {
                         llvm::Value* lhs = requireValue(values, instruction.args.at(0));
                         llvm::Value* rhs = requireValue(values, instruction.args.at(1));
                         if (lhs->getType() != rhs->getType() ||
-                            !lhs->getType()->isIntegerTy() ||
+                            (!lhs->getType()->isIntegerTy() && !lhs->getType()->isDoubleTy()) ||
                             instruction.type != Type::Bool) {
                             throw std::runtime_error("LLVM backend error: comparison operand or result types are invalid");
                         }
                         llvm::CmpInst::Predicate predicate = llvm::CmpInst::ICMP_EQ;
                         switch (instruction.op) {
-                            case IROp::Less: predicate = llvm::CmpInst::ICMP_SLT; break;
-                            case IROp::LessEqual: predicate = llvm::CmpInst::ICMP_SLE; break;
-                            case IROp::Greater: predicate = llvm::CmpInst::ICMP_SGT; break;
-                            case IROp::GreaterEqual: predicate = llvm::CmpInst::ICMP_SGE; break;
-                            case IROp::Equal: predicate = llvm::CmpInst::ICMP_EQ; break;
-                            case IROp::NotEqual: predicate = llvm::CmpInst::ICMP_NE; break;
+                            case IROp::Less: predicate = lhs->getType()->isDoubleTy() ? llvm::CmpInst::FCMP_OLT : llvm::CmpInst::ICMP_SLT; break;
+                            case IROp::LessEqual: predicate = lhs->getType()->isDoubleTy() ? llvm::CmpInst::FCMP_OLE : llvm::CmpInst::ICMP_SLE; break;
+                            case IROp::Greater: predicate = lhs->getType()->isDoubleTy() ? llvm::CmpInst::FCMP_OGT : llvm::CmpInst::ICMP_SGT; break;
+                            case IROp::GreaterEqual: predicate = lhs->getType()->isDoubleTy() ? llvm::CmpInst::FCMP_OGE : llvm::CmpInst::ICMP_SGE; break;
+                            case IROp::Equal: predicate = lhs->getType()->isDoubleTy() ? llvm::CmpInst::FCMP_OEQ : llvm::CmpInst::ICMP_EQ; break;
+                            case IROp::NotEqual: predicate = lhs->getType()->isDoubleTy() ? llvm::CmpInst::FCMP_UNE : llvm::CmpInst::ICMP_NE; break;
                             default: break;
                         }
-                        values[instruction.dst] = builder.CreateICmp(
-                            predicate,
-                            lhs,
-                            rhs,
-                            instruction.dst
-                        );
+                        values[instruction.dst] = lhs->getType()->isDoubleTy()
+                            ? static_cast<llvm::Value*>(builder.CreateFCmp(predicate, lhs, rhs, instruction.dst))
+                            : static_cast<llvm::Value*>(builder.CreateICmp(predicate, lhs, rhs, instruction.dst));
                         break;
                     }
                     case IROp::Negate:
-                        if (instruction.type != Type::Int) {
-                            throw std::runtime_error("LLVM backend error: negation requires int type");
+                        if (instruction.type != Type::Int && instruction.type != Type::Float) {
+                            throw std::runtime_error("LLVM backend error: negation requires numeric type");
                         }
-                        values[instruction.dst] = builder.CreateNeg(
-                            requireType(requireValue(values, instruction.args.at(0)), llvm::Type::getInt32Ty(context), "negation operand"),
-                            instruction.dst
-                        );
+                        values[instruction.dst] = instruction.type == Type::Float
+                            ? static_cast<llvm::Value*>(builder.CreateFNeg(requireType(requireValue(values, instruction.args.at(0)), llvm::Type::getDoubleTy(context), "negation operand"), instruction.dst))
+                            : static_cast<llvm::Value*>(builder.CreateNeg(requireType(requireValue(values, instruction.args.at(0)), llvm::Type::getInt32Ty(context), "negation operand"), instruction.dst));
                         break;
                     case IROp::Not:
                         if (instruction.type != Type::Bool) {
